@@ -63,6 +63,8 @@ class Pins(unittest.TestCase):
           "venue_id,city,lat,lon,overture_id\nclt-a,Rock Hill,35.0,-81.0,ov-a\nclt-b,Charlotte,35.1,-80.9,ov-b\n")
         w(os.path.join(daily, "venue-coords.csv"), "venue_id,lat,lon,overture_id,source,address\nclt-b,35.2,-80.7,ov-b2,overture,1 Main St\n")
         json.dump({"events": []}, open(os.path.join(ef, "site_data.json"), "w"))
+        json.dump({"clt-a": {"hours": {"fri": [["15:00", "23:00"]]}, "source": "instagram"},
+                   "clt-b": {"sat": [["12:00", "22:00"]]}}, open(os.path.join(daily, "venue-hours.json"), "w"))
         _, venues, _, _, no_coords = build(ef)
         v = {r["id"]: r for r in venues}
         self.assertEqual(v["clt-a"]["town"], "Rock Hill")
@@ -70,3 +72,6 @@ class Pins(unittest.TestCase):
         self.assertEqual(v["clt-b"]["address"], "1 Main St")
         self.assertIsNone(v["clt-c"]["location"])
         self.assertEqual(no_coords, ["clt-c"])
+        self.assertEqual((v["clt-a"]["hours"], v["clt-a"]["hours_source"]), ({"fri": [["15:00", "23:00"]]}, "instagram"))
+        self.assertEqual((v["clt-b"]["hours"], v["clt-b"]["hours_source"]), ({"sat": [["12:00", "22:00"]]}, "website"))
+        self.assertNotIn("hours", v["clt-c"])

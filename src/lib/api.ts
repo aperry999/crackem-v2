@@ -21,7 +21,7 @@ export type NearbyVenue = {
   name: string;
   tier: Tier;
   hours: unknown;
-  hours_source: 'website' | 'brewery' | null;
+  hours_source: 'website' | 'instagram' | 'brewery' | null;
   town: string | null;
   miles: number;
 };
@@ -35,7 +35,7 @@ export type Venue = {
   website: string | null;
   instagram_handle: string | null;
   hours: unknown;
-  hours_source: 'website' | 'brewery' | null;
+  hours_source: 'website' | 'instagram' | 'brewery' | null;
   group_fit: GroupFit;
 };
 
@@ -143,7 +143,7 @@ export type HomePlace = {
   miles: number | null;
   open_now: boolean | null;       // null = hours unknown
   closes_at: string | null;
-  hours_source: 'website' | 'brewery' | null;
+  hours_source: 'website' | 'instagram' | 'brewery' | null;
   fits: boolean | null;           // null = unconfirmed for the saved group
   group_fit: GroupFit;
   food_title: string | null;      // tonight's food truck or food special from the event feed

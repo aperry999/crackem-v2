@@ -7,14 +7,15 @@ Runs after builddata.py in the nightly run. Reads:
   <event-finder>/daily/markets.csv          the nightly cities
   <event-finder>/../<market>/<market>-venues-mapdata.csv  optional: venue_id,city,lat,lon,overture_id (city.py add)
   <event-finder>/daily/venue-coords.csv     optional overrides: venue_id,lat,lon,overture_id,source,address
-  <event-finder>/daily/venue-hours.json     optional: {venue_id: openingHoursSpecification} from websites
+  <event-finder>/daily/venue-hours.json     optional: hours each brewery posts on its website or
+                                            Instagram bio (written nightly by venue_hours.py)
   <event-finder>/group_fit/results/all.json optional: group-fit attributes (kids, dogs, food, drinks)
 
 Writes with the secret key, sb_secret_... (SUPABASE_URL, SUPABASE_SERVICE_KEY env vars):
   markets, venues, events (upserts), then marks events that dropped out as gone.
 
-Google data is never stored except the place ID. Hours come only from the brewery's website
-(hours_source='website'); hours a brewery set itself are never overwritten.
+Google data is never stored except the place ID. Hours come only from what the brewery posts
+(hours_source 'website' or 'instagram'); hours a brewery set itself are never overwritten.
 
   python3 load_app_db.py --event-finder /mnt/project-files/event-finder [--dry-run]
 """
@@ -136,8 +137,11 @@ def build(ef):
         }
         gf = group_fit.get((r.get("instagram_handle") or "").lower().lstrip("@"))
         row["group_fit"], row["group_fit_at"] = gf if gf else ({}, None)
-        if r["venue_id"] in hours:
-            row["hours"], row["hours_source"] = hours[r["venue_id"]], "website"
+        h = hours.get(r["venue_id"])
+        if h:
+            # venue_hours.py writes {"hours": {...}, "source": "website"|"instagram", ...};
+            # older files were a bare {"mon": [...]} from the website.
+            row["hours"], row["hours_source"] = (h["hours"], h.get("source") or "website") if "hours" in h else (h, "website")
         venue_rows.append(row)
         venue_by_name[(market, norm(r["venue_name"]))] = r["venue_id"]
         if not c and row["status"] == "active":

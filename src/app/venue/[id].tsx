@@ -18,6 +18,7 @@ const TIER_LINE = {
 
 const HOURS_LINE = {
   website: 'Hours from their website',
+  instagram: 'Hours from their Instagram bio',
   brewery: 'Hours set by the brewery',
 } as const;
 
