@@ -10,7 +10,7 @@ Runs after builddata.py in the nightly run. Reads:
   <event-finder>/daily/venue-hours.json     optional: {venue_id: openingHoursSpecification} from websites
   <event-finder>/group_fit/results/all.json optional: group-fit attributes (kids, dogs, food, drinks)
 
-Writes with the service key (SUPABASE_URL, SUPABASE_SERVICE_KEY env vars):
+Writes with the secret key, sb_secret_... (SUPABASE_URL, SUPABASE_SERVICE_KEY env vars):
   markets, venues, events (upserts), then marks events that dropped out as gone.
 
 Google data is never stored except the place ID. Hours come only from the brewery's website
@@ -167,7 +167,8 @@ class Rest:
         req = urllib.request.Request(self.base + path, method=method,
                                      data=json.dumps(body).encode() if body is not None else None)
         req.add_header("apikey", self.key)
-        req.add_header("Authorization", "Bearer " + self.key)
+        if not self.key.startswith("sb_"):    # legacy JWT service_role key; new sb_secret_ keys go in apikey only
+            req.add_header("Authorization", "Bearer " + self.key)
         req.add_header("Content-Type", "application/json")
         if prefer:
             req.add_header("Prefer", prefer)
