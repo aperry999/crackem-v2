@@ -11,7 +11,7 @@ import { currentFix } from '@/lib/use-location';
 import { useSession } from '@/lib/use-session';
 
 const TIER_LINE = {
-  listed: 'From public posts. This brewery hasn’t joined Crackem yet, so check before you go.',
+  listed: 'Events come from their public posts, checked every night.',
   connected: 'Events come from their website and Instagram, checked every night.',
   verified: 'Run by the brewery. Updates come straight from the taproom.',
 } as const;

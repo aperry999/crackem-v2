@@ -104,6 +104,8 @@ def build(ef):
     hours_path = os.path.join(d, "venue-hours.json")
     hours = json.load(open(hours_path)) if os.path.exists(hours_path) else {}
     site = json.load(open(os.path.join(ef, "site_data.json")))
+    # Connected = we read the brewery's own website feed every night (daily/website-feeds.csv).
+    feeds = {r["venue_id"] for r in read_csv(os.path.join(d, "website-feeds.csv")) if r.get("venue_id")}
     group_fit = load_group_fit(os.path.join(ef, "group_fit", "results", "all.json"))
 
     nightly = {m["market"].lower() for m in markets if m.get("market")}
@@ -123,7 +125,7 @@ def build(ef):
         row = {
             "id": r["venue_id"], "market_id": market, "name": r["venue_name"],
             "status": (r.get("status") or "active").lower(),
-            "tier": (r.get("tier") or "listed").lower(),
+            "tier": (r.get("tier") or ("connected" if r["venue_id"] in feeds else "listed")).lower(),
             "instagram_handle": r.get("instagram_handle") or None,
             "website": r.get("website") or None,
             "address": r.get("address") or (c or {}).get("address") or None,
