@@ -47,6 +47,11 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "owner": "crackembeer"
+    "owner": "crackembeer",
+    "extra": {
+      "eas": {
+        "projectId": "58d6ff67-846d-4ac0-be80-96f31788fda0"
+      }
+    }
   }
 }
