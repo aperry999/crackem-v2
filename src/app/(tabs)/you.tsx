@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Segmented } from '@/components/segmented';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { deleteMyAccount, sendCode, verifyCode } from '@/lib/api';
+import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/lib/use-session';
@@ -109,6 +110,35 @@ function Settings() {
           Places that don’t allow them drop out of your results. Places we can’t confirm stay in, marked unconfirmed.
         </ThemedText>
       </Card>
+      <ArrivalSetting />
     </View>
+  );
+}
+
+function ArrivalSetting() {
+  const theme = useTheme();
+  const [on, setOn] = useState(false);
+  useEffect(() => { arrivalsOn().then(setOn); }, []);
+  async function toggle(v: boolean) {
+    if (!v) { await disableArrivals(); setOn(false); return; }
+    const ok = await enableArrivals().catch(() => false);
+    setOn(ok);
+    if (!ok) Alert.alert('Location set to “While using”', 'To count time before you open Crackem, set location to “Always” in your phone’s settings.');
+  }
+  return (
+    <>
+      <Heading>Check-ins</Heading>
+      <Card style={{ flexDirection: 'column', gap: 4 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
+          <ThemedText nativeID="arrive-label" style={{ flex: 1 }}>Count time before I open the app</ThemedText>
+          <Switch accessibilityLabelledBy="arrive-label" value={on} onValueChange={toggle} trackColor={{ true: theme.amber }} />
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          A check-in counts after 15 minutes at a brewery. With this on, your phone notes when you walk into a
+          nearby brewery, so you can check in right away if you’ve been there a while. It only notices arriving
+          and leaving breweries, never where else you go. Needs location set to “Always”.
+        </ThemedText>
+      </Card>
+    </>
   );
 }
