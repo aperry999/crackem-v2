@@ -1,5 +1,6 @@
-import { Link, type Href } from 'expo-router';
-import type { ReactNode } from 'react';
+import { Image } from 'expo-image';
+import { router, type Href } from 'expo-router';
+import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ScrollViewProps, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -48,14 +49,51 @@ export function Heading({ children }: { children: ReactNode }) {
   return <ThemedText style={styles.heading}>{children}</ThemedText>;
 }
 
-export function Card({ href, children, style }: { href?: Href; children: ReactNode; style?: ViewStyle }) {
+// Every other card in a list gets the tinted background (alt) so neighbouring cards don't blur
+// together. The pressable navigates itself: expo-router's <Link asChild> drops a function style
+// on Android, which left cards with no background, border or padding.
+export function Card({ href, children, style, alt }: {
+  href?: Href; children: ReactNode; style?: ViewStyle; alt?: boolean;
+}) {
   const theme = useTheme();
-  const box = [styles.card, { backgroundColor: theme.backgroundElement, borderColor: theme.line }, style];
+  const box = [styles.card, {
+    backgroundColor: alt ? theme.backgroundSelected : theme.backgroundElement, borderColor: theme.line,
+  }, style];
   if (!href) return <View style={box}>{children}</View>;
   return (
-    <Link href={href} asChild>
-      <Pressable style={({ pressed }) => [box, pressed && { borderColor: theme.amber }]}>{children}</Pressable>
-    </Link>
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => router.push(href)}
+      style={({ pressed }) => [box, pressed && { borderColor: theme.amber }]}>
+      {children}
+    </Pressable>
+  );
+}
+
+const STORAGE = `${process.env.EXPO_PUBLIC_SUPABASE_URL ?? ''}/storage/v1/object/public/logos`;
+
+// Brewery logo from the logos bucket (pipeline/venue_logos.py), else the name's initials.
+export function VenueLogo({ id, name, size = 44 }: { id: string; name: string; size?: number }) {
+  const theme = useTheme();
+  const [failed, setFailed] = useState(false);
+  const tile = { width: size, height: size, borderRadius: size * 0.22, overflow: 'hidden' as const };
+  if (failed) {
+    const initials = name.replace(/^the\s+/i, '').split(/\s+/).filter((w) => /^[a-z0-9]/i.test(w))
+      .slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+    return (
+      <View style={[tile, { backgroundColor: theme.amber, alignItems: 'center', justifyContent: 'center' }]}>
+        <ThemedText style={{ fontWeight: 800, fontSize: size * 0.36, lineHeight: size * 0.44, color: '#1f1a14' }}>{initials}</ThemedText>
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={{ uri: `${STORAGE}/${id}.png` }}
+      accessibilityIgnoresInvertColors
+      cachePolicy="disk"
+      onError={() => setFailed(true)}
+      style={[tile, { backgroundColor: '#ffffff', borderWidth: 1, borderColor: theme.line }]}
+    />
   );
 }
 
@@ -63,7 +101,7 @@ export function TierBadge({ tier }: { tier: Tier }) {
   const bg = { listed: '#f1ead9', connected: '#f0b85e', verified: '#8fbf5a' }[tier];
   const ink = tier === 'listed' ? '#6b6256' : '#1f1a14';
   return (
-    <View style={[styles.badge, { backgroundColor: bg }]}>
+    <View style={[styles.badge, { backgroundColor: bg }, tier === 'listed' && { borderWidth: 1, borderColor: '#d6cbb4' }]}>
       <ThemedText style={[styles.badgeText, { color: ink }]}>{TIER_LABEL[tier]}</ThemedText>
     </View>
   );

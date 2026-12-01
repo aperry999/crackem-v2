@@ -21,7 +21,7 @@ export type NearbyVenue = {
   name: string;
   tier: Tier;
   hours: unknown;
-  hours_source: 'website' | 'brewery' | null;
+  hours_source: 'website' | 'instagram' | 'brewery' | null;
   town: string | null;
   miles: number;
 };
@@ -35,7 +35,7 @@ export type Venue = {
   website: string | null;
   instagram_handle: string | null;
   hours: unknown;
-  hours_source: 'website' | 'brewery' | null;
+  hours_source: 'website' | 'instagram' | 'brewery' | null;
   group_fit: GroupFit;
 };
 
@@ -49,9 +49,12 @@ export type VenueEvent = {
   category: string | null;
 };
 
-export type CheckInResult =
-  | { ok: false; reason: 'too_far' | 'already_checked_in' }
-  | { ok: true; checkin_id: number; first_visit: boolean; visited: number; total: number; reward_grant_id: number | null };
+export type CheckInFailure = { ok: false; reason: 'too_far' | 'already_checked_in' | 'mock_location' | 'not_yet' | 'expired'; ready_at?: string };
+export type CheckInDone = {
+  ok: true; pending: false; checkin_id: number; first_visit: boolean; visited: number; total: number; reward_grant_id: number | null;
+};
+export type CheckInPending = { ok: true; pending: true; checkin_id: number; ready_at: string; credited_minutes: number };
+export type CheckInResult = CheckInFailure | CheckInDone | CheckInPending;
 
 export type OpenedReward = { title: string; details: string | null; code: string; expires_at: string };
 
@@ -96,8 +99,16 @@ export async function venueEvents(id: string, fromDate: string, days = 7) {
   ) as VenueEvent[];
 }
 
-export async function checkIn(venueId: string, lat: number, lon: number) {
-  return unwrap(await supabase.rpc('check_in', { p_venue: venueId, p_lat: lat, p_lon: lon })) as CheckInResult;
+export async function checkIn(venueId: string, fix: { lat: number; lon: number; mocked: boolean }) {
+  return unwrap(await supabase.rpc('check_in', {
+    p_venue: venueId, p_lat: fix.lat, p_lon: fix.lon, p_mocked: fix.mocked,
+  })) as CheckInResult;
+}
+
+export async function confirmCheckIn(checkinId: number, fix: { lat: number; lon: number; mocked: boolean }) {
+  return unwrap(await supabase.rpc('confirm_check_in', {
+    p_checkin: checkinId, p_lat: fix.lat, p_lon: fix.lon, p_mocked: fix.mocked,
+  })) as CheckInFailure | CheckInDone;
 }
 
 export async function openReward(grantId: number) {
@@ -143,7 +154,7 @@ export type HomePlace = {
   miles: number | null;
   open_now: boolean | null;       // null = hours unknown
   closes_at: string | null;
-  hours_source: 'website' | 'brewery' | null;
+  hours_source: 'website' | 'instagram' | 'brewery' | null;
   fits: boolean | null;           // null = unconfirmed for the saved group
   group_fit: GroupFit;
   food_title: string | null;      // tonight's food truck or food special from the event feed

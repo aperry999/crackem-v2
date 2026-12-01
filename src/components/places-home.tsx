@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Card, TierBadge } from '@/components/ui';
+import { Card, TierBadge, VenueLogo } from '@/components/ui';
 import { homePlaces, type HomePlace } from '@/lib/api';
 import { clock, isOnNow, miles } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels } from '@/lib/group-fit';
@@ -48,7 +48,7 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
       </View>
       {group ? <ThemedText type="small" themeColor="textSecondary">Showing places that work with {group}. Change this on the You tab.</ThemedText> : null}
       {shown.length === 0 && <ThemedText themeColor="textSecondary">No food posted nearby yet tonight.</ThemedText>}
-      {shown.map(({ p, food }) => <PlaceCard key={p.venue_id} p={p} food={food} now={now} />)}
+      {shown.map(({ p, food }, i) => <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} />)}
     </View>
   );
 }
@@ -56,7 +56,7 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
 const foodOf = (p: HomePlace) =>
   p.food_title ? { title: p.food_title, starts_at: p.food_starts_at, ends_at: p.food_ends_at } : null;
 
-function PlaceCard({ p, food, now }: { p: HomePlace; food: ReturnType<typeof foodSummary>; now: Date }) {
+function PlaceCard({ p, food, now, alt }: { p: HomePlace; food: ReturnType<typeof foodSummary>; now: Date; alt: boolean }) {
   const drinks = drinkBadges(p.group_fit);
   const labels = groupLabels(p.group_fit, now);
   const closingSoon = p.closes_at && new Date(p.closes_at).getTime() - now.getTime() < 45 * 60e3;
@@ -64,8 +64,9 @@ function PlaceCard({ p, food, now }: { p: HomePlace; food: ReturnType<typeof foo
   const eventOn = p.event_starts_at ? isOnNow({ starts_at: p.event_starts_at, ends_at: null }, now) || p.event_on_now : false;
 
   return (
-    <Card href={`/venue/${p.venue_id}`} style={{ flexDirection: 'column', gap: 6 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+    <Card href={`/venue/${p.venue_id}`} alt={alt} style={{ flexDirection: 'column', gap: 6 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+        <VenueLogo id={p.venue_id} name={p.name} />
         <ThemedText style={{ fontWeight: 700, flex: 1 }}>{p.name}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">{miles(p.miles)}</ThemedText>
       </View>

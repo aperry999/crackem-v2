@@ -7,14 +7,15 @@ Runs after builddata.py in the nightly run. Reads:
   <event-finder>/daily/markets.csv          the nightly cities
   <event-finder>/../<market>/<market>-venues-mapdata.csv  optional: venue_id,city,lat,lon,overture_id (city.py add)
   <event-finder>/daily/venue-coords.csv     optional overrides: venue_id,lat,lon,overture_id,source,address
-  <event-finder>/daily/venue-hours.json     optional: {venue_id: openingHoursSpecification} from websites
+  <event-finder>/daily/venue-hours.json     optional: hours each brewery posts on its website or
+                                            Instagram bio (written nightly by venue_hours.py)
   <event-finder>/group_fit/results/all.json optional: group-fit attributes (kids, dogs, food, drinks)
 
 Writes with the secret key, sb_secret_... (SUPABASE_URL, SUPABASE_SERVICE_KEY env vars):
   markets, venues, events (upserts), then marks events that dropped out as gone.
 
-Google data is never stored except the place ID. Hours come only from the brewery's website
-(hours_source='website'); hours a brewery set itself are never overwritten.
+Google data is never stored except the place ID. Hours come only from what the brewery posts
+(hours_source 'website' or 'instagram'); hours a brewery set itself are never overwritten.
 
   python3 load_app_db.py --event-finder /mnt/project-files/event-finder [--dry-run]
 """
@@ -104,6 +105,8 @@ def build(ef):
     hours_path = os.path.join(d, "venue-hours.json")
     hours = json.load(open(hours_path)) if os.path.exists(hours_path) else {}
     site = json.load(open(os.path.join(ef, "site_data.json")))
+    # Connected = we read the brewery's own website feed every night (daily/website-feeds.csv).
+    feeds = {r["venue_id"] for r in read_csv(os.path.join(d, "website-feeds.csv")) if r.get("venue_id")}
     group_fit = load_group_fit(os.path.join(ef, "group_fit", "results", "all.json"))
 
     nightly = {m["market"].lower() for m in markets if m.get("market")}
@@ -123,7 +126,7 @@ def build(ef):
         row = {
             "id": r["venue_id"], "market_id": market, "name": r["venue_name"],
             "status": (r.get("status") or "active").lower(),
-            "tier": (r.get("tier") or "listed").lower(),
+            "tier": (r.get("tier") or ("connected" if r["venue_id"] in feeds else "listed")).lower(),
             "instagram_handle": r.get("instagram_handle") or None,
             "website": r.get("website") or None,
             "address": r.get("address") or (c or {}).get("address") or None,
@@ -134,8 +137,11 @@ def build(ef):
         }
         gf = group_fit.get((r.get("instagram_handle") or "").lower().lstrip("@"))
         row["group_fit"], row["group_fit_at"] = gf if gf else ({}, None)
-        if r["venue_id"] in hours:
-            row["hours"], row["hours_source"] = hours[r["venue_id"]], "website"
+        h = hours.get(r["venue_id"])
+        if h:
+            # venue_hours.py writes {"hours": {...}, "source": "website"|"instagram", ...};
+            # older files were a bare {"mon": [...]} from the website.
+            row["hours"], row["hours_source"] = (h["hours"], h.get("source") or "website") if "hours" in h else (h, "website")
         venue_rows.append(row)
         venue_by_name[(market, norm(r["venue_name"]))] = r["venue_id"]
         if not c and row["status"] == "active":
