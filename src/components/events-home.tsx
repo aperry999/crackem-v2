@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Card, Heading } from '@/components/ui';
+import { Card, Heading, VenueLogo } from '@/components/ui';
 import { VenueRow } from '@/components/venue-row';
 import { nearbyVenues, THIN_FEED, tonightFeed, type FeedEvent, type NearbyVenue } from '@/lib/api';
 import { clock, isOnNow, miles } from '@/lib/format';
@@ -48,7 +48,7 @@ export function EventsHome({ coords, reload }: { coords: Coords; reload: number 
             {events.length === 0 ? 'Quiet night. Nothing posted near you.' : 'Quiet night.'}
           </ThemedText>
           <Heading>Open near you</Heading>
-          {venues.map((v) => <VenueRow key={v.venue_id} venue={v} />)}
+          {venues.map((v, i) => <VenueRow key={v.venue_id} venue={v} alt={i % 2 === 1} />)}
         </View>
       )}
     </>
@@ -59,8 +59,9 @@ function Section({ title, items }: { title: string; items: FeedEvent[] }) {
   return (
     <View style={{ gap: 10 }}>
       <Heading>{title}</Heading>
-      {items.map((e) => (
-        <Card key={e.event_id} href={`/venue/${e.venue_id}`}>
+      {items.map((e, i) => (
+        <Card key={e.event_id} href={`/venue/${e.venue_id}`} alt={i % 2 === 1} style={{ alignItems: 'center' }}>
+          <VenueLogo id={e.venue_id} name={e.venue_name} size={36} />
           <ThemedText type="code" themeColor="amberInk" style={{ width: 58 }}>
             {e.starts_at ? clock(e.starts_at) : 'All night'}
           </ThemedText>
