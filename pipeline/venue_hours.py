@@ -238,7 +238,9 @@ def main():
         siblings = [s["venue_name"] for s in venues if s["venue_id"] != vid and (
             (url and sites.get(s["venue_id"]) == url) or (handle and (s.get("instagram_handle") or "").lower() == handle))]
         key = hashlib.sha256(json.dumps([PROMPT, v["venue_name"], siblings, site, bio]).encode()).hexdigest()
-        if not a.force and cache.get(vid, {}).get("key") == key:
+        # Unchanged text: skip, unless the saved result doesn't match what we found last time.
+        prev = cache.get(vid, {})
+        if not a.force and prev.get("key") == key and prev.get("found") == (vid in result):
             stats["unchanged"] += 1
             if vid in result:
                 result[vid]["checked"] = today
