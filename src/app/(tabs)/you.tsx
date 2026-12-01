@@ -42,7 +42,7 @@ function SignIn() {
   return (
     <View style={{ gap: 12 }}>
       <ThemedText themeColor="textSecondary">
-        We’ll email you a 6-digit code. Already used Crackem? Use the same email and your history comes with you.
+        We’ll email you a sign-in code. Already used Crackem? Use the same email and your history comes with you.
       </ThemedText>
       <ThemedText type="smallBold" nativeID="email-label">Email</ThemedText>
       <TextInput accessibilityLabelledBy="email-label" style={input} value={email} onChangeText={setEmail}
@@ -51,7 +51,7 @@ function SignIn() {
         <>
           <ThemedText type="smallBold" nativeID="code-label">Code</ThemedText>
           <TextInput accessibilityLabelledBy="code-label" style={input} value={code} onChangeText={setCode}
-            keyboardType="number-pad" autoComplete="one-time-code" maxLength={6} />
+            keyboardType="number-pad" autoComplete="one-time-code" maxLength={10} />
         </>
       )}
       <Button
