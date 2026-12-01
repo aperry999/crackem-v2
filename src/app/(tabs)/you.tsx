@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Segmented } from '@/components/segmented';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { deleteMyAccount, sendCode, verifyCode } from '@/lib/api';
+import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { supabase } from '@/lib/supabase';
 import { useSession } from '@/lib/use-session';
@@ -41,7 +42,7 @@ function SignIn() {
   return (
     <View style={{ gap: 12 }}>
       <ThemedText themeColor="textSecondary">
-        We’ll email you a 6-digit code. Already used Crackem? Use the same email and your history comes with you.
+        We’ll email you a sign-in code. Already used Crackem? Use the same email and your history comes with you.
       </ThemedText>
       <ThemedText type="smallBold" nativeID="email-label">Email</ThemedText>
       <TextInput accessibilityLabelledBy="email-label" style={input} value={email} onChangeText={setEmail}
@@ -50,7 +51,7 @@ function SignIn() {
         <>
           <ThemedText type="smallBold" nativeID="code-label">Code</ThemedText>
           <TextInput accessibilityLabelledBy="code-label" style={input} value={code} onChangeText={setCode}
-            keyboardType="number-pad" autoComplete="one-time-code" maxLength={6} />
+            keyboardType="number-pad" autoComplete="one-time-code" maxLength={10} />
         </>
       )}
       <Button
@@ -109,6 +110,35 @@ function Settings() {
           Places that don’t allow them drop out of your results. Places we can’t confirm stay in, marked unconfirmed.
         </ThemedText>
       </Card>
+      <ArrivalSetting />
     </View>
+  );
+}
+
+function ArrivalSetting() {
+  const theme = useTheme();
+  const [on, setOn] = useState(false);
+  useEffect(() => { arrivalsOn().then(setOn); }, []);
+  async function toggle(v: boolean) {
+    if (!v) { await disableArrivals(); setOn(false); return; }
+    const ok = await enableArrivals().catch(() => false);
+    setOn(ok);
+    if (!ok) Alert.alert('Location set to “While using”', 'To count time before you open Crackem, set location to “Always” in your phone’s settings.');
+  }
+  return (
+    <>
+      <Heading>Check-ins</Heading>
+      <Card style={{ flexDirection: 'column', gap: 4 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
+          <ThemedText nativeID="arrive-label" style={{ flex: 1 }}>Count time before I open the app</ThemedText>
+          <Switch accessibilityLabelledBy="arrive-label" value={on} onValueChange={toggle} trackColor={{ true: theme.amber }} />
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          A check-in counts after 15 minutes at a brewery. With this on, your phone notes when you walk into a
+          nearby brewery, so you can check in right away if you’ve been there a while. It only notices arriving
+          and leaving breweries, never where else you go. Needs location set to “Always”.
+        </ThemedText>
+      </Card>
+    </>
   );
 }

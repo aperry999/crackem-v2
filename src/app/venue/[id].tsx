@@ -8,6 +8,8 @@ import { ASKABLE, checkIn, cityProgress, getVenue, venueEvents, venueStatus, typ
 import { clock } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
 import { currentFix } from '@/lib/use-location';
+import { CHECKIN_FAIL } from '@/lib/checkin';
+import { remindAt } from '@/lib/reminders';
 import { useSession } from '@/lib/use-session';
 
 const TIER_LINE = {
@@ -51,11 +53,15 @@ export default function VenueScreen() {
     }
     setBusy(true);
     try {
-      const here = await currentFix();
-      const r = await checkIn(id, here.lat, here.lon);
+      const r = await checkIn(id, await currentFix());
       if (!r.ok) {
-        Alert.alert(r.reason === 'too_far' ? 'Not quite there' : 'Already checked in',
-          r.reason === 'too_far' ? 'Check in once you’re at the brewery.' : 'You checked in here in the last few hours.');
+        const [title, body] = CHECKIN_FAIL[r.reason as keyof typeof CHECKIN_FAIL] ?? CHECKIN_FAIL.too_far;
+        Alert.alert(title, body);
+        return;
+      }
+      if (r.pending) {
+        await remindAt(new Date(r.ready_at), r.checkin_id, venue?.name ?? '', id);
+        router.push({ pathname: '/checking-in', params: { checkin: String(r.checkin_id), venue: venue?.name ?? '', venueId: id, ready: r.ready_at } });
         return;
       }
       const ask = ASKABLE.find(([k]) => (venue?.group_fit[k]?.value ?? 'unknown') === 'unknown');
