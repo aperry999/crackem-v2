@@ -21,20 +21,27 @@ AsyncStorage.getItem(KEY)
   .catch(() => {});
 
 // On sign-in, the saved profile wins over what's on the phone.
+// The query runs on the next tick, outside the callback: supabase-js holds its auth lock
+// while this callback runs, so a query made inside it waits on that lock forever. That
+// froze every request (and sign-out) for signed-in users.
 supabase.auth.onAuthStateChange((_e, session) => {
   if (!session) return;
-  getProfilePrefs(session.user.id)
+  setTimeout(() => syncFromProfile(session.user.id), 0);
+});
+
+function syncFromProfile(userId: string) {
+  getProfilePrefs(userId)
     .then((p) => {
       if (p) {
         prefs = { ...prefs, ...p };
         AsyncStorage.setItem(KEY, JSON.stringify(prefs)).catch(() => {});
         emit();
       } else {
-        saveProfilePrefs(session.user.id, prefs).catch(() => {});
+        saveProfilePrefs(userId, prefs).catch(() => {});
       }
     })
     .catch(() => {});
-});
+}
 
 export function setPrefs(patch: Partial<Prefs>) {
   prefs = { ...prefs, ...patch };

@@ -37,11 +37,13 @@ export default function VenueScreen() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ open_now: boolean | null; closes_at: string | null } | null>(null);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
+    setLoadError(null);
     getVenue(id).then((v) => {
       setVenue(v);
       if (session) cityProgress(v.market_id).then(setProgress).catch(() => {});
-    });
+    }).catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
     venueEvents(id, localDate()).then(setEvents).catch(() => {});
     venueStatus(id).then(setStatus).catch(() => {});
   }, [id, session]);
@@ -79,7 +81,20 @@ export default function VenueScreen() {
     }
   }
 
-  if (!venue) return <Screen tabs={false}><ThemedText themeColor="textSecondary">Loading…</ThemedText></Screen>;
+  if (!venue) {
+    return (
+      <Screen tabs={false}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} style={{ minHeight: 44, justifyContent: 'center' }}>
+          <ThemedText themeColor="amberInk">‹ Back</ThemedText>
+        </Pressable>
+        {loadError ? (
+          <ThemedText themeColor="warn">Couldn’t load this brewery: {loadError}</ThemedText>
+        ) : (
+          <ThemedText themeColor="textSecondary">Loading…</ThemedText>
+        )}
+      </Screen>
+    );
+  }
   const today = localDate();
   const tonight = events.filter((e) => e.event_date === today);
   const week = events.filter((e) => e.event_date !== today);
