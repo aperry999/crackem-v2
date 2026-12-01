@@ -154,6 +154,7 @@ export type HomePlace = {
   miles: number | null;
   open_now: boolean | null;       // null = hours unknown
   closes_at: string | null;
+  opens_at: string | null;        // closed now but opens later today
   hours_source: 'website' | 'instagram' | 'brewery' | null;
   fits: boolean | null;           // null = unconfirmed for the saved group
   group_fit: GroupFit;
