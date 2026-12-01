@@ -125,8 +125,14 @@ export async function flagOn(key: string) {
 }
 
 /** Login by a 6-digit code sent to the email. No passwords (Bubble's can't be migrated). */
+/** Rejects after ms so a request that never answers can't leave a button stuck. */
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(`${what} timed out. Check your connection and try again.`)), ms))]);
+}
+
 export async function sendCode(email: string) {
-  const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+  const { error } = await withTimeout(
+    supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } }), 20000, 'Sending the code');
   if (error) throw new Error(error.message);
 }
 

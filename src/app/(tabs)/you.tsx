@@ -49,6 +49,7 @@ function SignIn() {
         autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!sent} />
       {sent && (
         <>
+          <ThemedText type="small" themeColor="hop">Code sent to {email.trim()}. It can take a minute; check spam too.</ThemedText>
           <ThemedText type="smallBold" nativeID="code-label">Code</ThemedText>
           <TextInput accessibilityLabelledBy="code-label" style={input} value={code} onChangeText={setCode}
             keyboardType="number-pad" autoComplete="one-time-code" maxLength={10} />
