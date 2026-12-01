@@ -12,9 +12,9 @@ export default function RootLayout() {
   const colorScheme = useColorScheme();
   useEffect(() => {
     SplashScreen.hideAsync();
-    refreshRegions().catch(() => {});
+    const t = setTimeout(() => refreshRegions().catch(() => {}), 3000);
     const sub = AppState.addEventListener('change', (s) => s === 'active' && refreshRegions().catch(() => {}));
-    return () => sub.remove();
+    return () => { clearTimeout(t); sub.remove(); };
   }, []);
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
