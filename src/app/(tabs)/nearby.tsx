@@ -21,8 +21,8 @@ export default function Nearby() {
         <Title>Nearby</Title>
       </View>
       {denied && <ThemedText themeColor="textSecondary">Location is off, so this is sorted from downtown Orlando.</ThemedText>}
-      {venues.map((v) => (
-        <VenueRow key={v.venue_id} venue={v} />
+      {venues.map((v, i) => (
+        <VenueRow key={v.venue_id} venue={v} alt={i % 2 === 1} />
       ))}
     </Screen>
   );

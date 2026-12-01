@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title } from '@/components/ui';
+import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
 import { ASKABLE, checkIn, cityProgress, getVenue, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { clock } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
@@ -84,6 +84,7 @@ export default function VenueScreen() {
         <ThemedText themeColor="amberInk">‹ Back</ThemedText>
       </Pressable>
       <View style={{ gap: 6 }}>
+        <VenueLogo id={venue.id} name={venue.name} size={72} />
         {venue.town && <Eyebrow>{venue.town.toUpperCase()}</Eyebrow>}
         <Title>{venue.name}</Title>
         <ThemedText type="small" themeColor={status?.open_now ? 'hop' : 'textSecondary'}>
