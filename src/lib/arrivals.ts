@@ -11,7 +11,16 @@ import { supabase } from './supabase';
 
 export const ARRIVAL_TASK = 'crackem-arrivals';
 const KEY = 'crackem.arrivals.on';
+const INSIDE_KEY = 'crackem.arrivals.inside';   // venues the phone saw us walk into
+const WATCHED_KEY = 'crackem.arrivals.watched'; // venue ids currently registered
 const RADIUS_M = 120;
+
+async function readSet(key: string) {
+  try { return new Set<string>(JSON.parse((await AsyncStorage.getItem(key)) ?? '[]')); } catch { return new Set<string>(); }
+}
+async function writeSet(key: string, s: Set<string>) {
+  await AsyncStorage.setItem(key, JSON.stringify([...s])).catch(() => {});
+}
 
 type Region = Location.LocationRegion & { identifier: string };
 
@@ -24,7 +33,10 @@ if (Platform.OS !== 'web') {
       const { eventType, region } = data;
       const at = new Date().toISOString();
       try {
+        const inside = await readSet(INSIDE_KEY);
         if (eventType === Location.GeofencingEventType.Enter) {
+          inside.add(region.identifier);
+          await writeSet(INSIDE_KEY, inside);
           const fix = await Location.getLastKnownPositionAsync({ maxAge: 5 * 60e3 })
             ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
           await supabase.rpc('record_arrival', {
@@ -32,6 +44,11 @@ if (Platform.OS !== 'web') {
             p_at: at, p_mocked: Boolean(fix.mocked),
           });
         } else {
+          // Android reports an exit for every circle we're outside of when they're registered.
+          // Only a real departure (we saw them walk in) counts, or each re-registration would
+          // set off another round of exits.
+          if (!inside.delete(region.identifier)) return;
+          await writeSet(INSIDE_KEY, inside);
           await supabase.rpc('record_departure', { p_venue: region.identifier, p_at: at });
           // Moved on: re-centre the 20 circles on where they are now.
           await refreshRegions();
@@ -61,6 +78,7 @@ export async function enableArrivals(): Promise<boolean> {
 
 export async function disableArrivals() {
   await AsyncStorage.setItem(KEY, '0');
+  await AsyncStorage.multiRemove([INSIDE_KEY, WATCHED_KEY]).catch(() => {});
   if (await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false)) {
     await Location.stopGeofencingAsync(ARRIVAL_TASK);
   }
@@ -80,5 +98,12 @@ export async function refreshRegions() {
     identifier: v.venue_id, latitude: v.lat, longitude: v.lon, radius: RADIUS_M,
     notifyOnEnter: true, notifyOnExit: true,
   }));
-  if (regions.length) await Location.startGeofencingAsync(ARRIVAL_TASK, regions);
+  if (!regions.length) return;
+  // Same 20 breweries already watched: leave them alone (re-registering restarts the OS's
+  // tracking and replays enter/exit events).
+  const ids = regions.map((r) => r.identifier).sort().join(',');
+  const prev = [...(await readSet(WATCHED_KEY))].sort().join(',');
+  if (ids === prev && (await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false))) return;
+  await Location.startGeofencingAsync(ARRIVAL_TASK, regions);
+  await writeSet(WATCHED_KEY, new Set(regions.map((r) => r.identifier)));
 }
