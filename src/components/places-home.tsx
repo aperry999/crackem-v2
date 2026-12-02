@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import { router } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Card, TierBadge, VenueLogo } from '@/components/ui';
-import { homePlaces, type HomePlace } from '@/lib/api';
+import { homePlaces, incentiveStatus, type HomePlace, type Incentive } from '@/lib/api';
+import { IncentivePill } from '@/components/incentive';
 import { clock, isOnNow, miles } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels } from '@/lib/group-fit';
 import { usePrefs } from '@/lib/prefs';
@@ -18,12 +19,22 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
   const [places, setPlaces] = useState<HomePlace[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [foodOnly, setFoodOnly] = useState(false);
+  const [incentives, setIncentives] = useState<Map<string, Incentive>>(new Map());
 
   useEffect(() => {
     homePlaces(coords.lat, coords.lon, { kids: prefs.with_kids, dog: prefs.with_dog })
-      .then((p) => { setPlaces(p); setError(null); })
+      .then((p) => {
+        setPlaces(p);
+        setError(null);
+        incentiveStatus(p.map((x) => x.venue_id)).then(setIncentives).catch(() => {});
+      })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [coords, reload, prefs.with_kids, prefs.with_dog]);
+
+  // Back from redeeming: the card turns red without a full reload.
+  useFocusEffect(useCallback(() => {
+    if (places?.length) incentiveStatus(places.map((x) => x.venue_id)).then(setIncentives).catch(() => {});
+  }, [places]));
 
   if (error) return <ThemedText themeColor="warn">{error}</ThemedText>;
   if (!places) return <ActivityIndicator color={theme.amber} />;
@@ -57,7 +68,7 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
       {group ? <ThemedText type="small" themeColor="textSecondary">Showing places that work with {group}. Change this on the You tab.</ThemedText> : null}
       {shown.length === 0 && <ThemedText themeColor="textSecondary">No food posted nearby yet today.</ThemedText>}
       {shown.map(({ p, food }, i) => (
-        <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} />
+        <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} inc={incentives.get(p.venue_id)} />
       ))}
       <AddBreweryLink />
     </View>
@@ -67,7 +78,7 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
 const foodOf = (p: HomePlace) =>
   p.food_title ? { title: p.food_title, starts_at: p.food_starts_at, ends_at: p.food_ends_at } : null;
 
-function PlaceCard({ p, food, now, alt }: { p: HomePlace; food: ReturnType<typeof foodSummary>; now: Date; alt: boolean }) {
+function PlaceCard({ p, food, now, alt, inc }: { p: HomePlace; food: ReturnType<typeof foodSummary>; now: Date; alt: boolean; inc?: Incentive }) {
   const drinks = drinkBadges(p.group_fit);
   const labels = groupLabels(p.group_fit, now);
   const closingSoon = p.closes_at && new Date(p.closes_at).getTime() - now.getTime() < 45 * 60e3;
@@ -97,6 +108,7 @@ function PlaceCard({ p, food, now, alt }: { p: HomePlace; food: ReturnType<typeo
       <ThemedText type="small" themeColor={food.has ? 'text' : 'textSecondary'} style={food.has ? { fontWeight: 600 } : undefined}>
         {food.text}
       </ThemedText>
+      {inc && <IncentivePill inc={inc} />}
       {p.event_title && (
         <ThemedText type="small" themeColor="amberInk">
           {eventOn ? 'On now: ' : p.event_starts_at ? `${clock(p.event_starts_at)}: ` : 'Today: '}{p.event_title}

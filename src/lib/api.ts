@@ -322,3 +322,39 @@ export type VenueEdit = {
 export async function adminUpdateVenue(id: string, edit: VenueEdit) {
   return unwrap(await supabase.rpc('admin_update_venue', { p_venue: id, p_edit: edit })) as Venue;
 }
+
+// Brewery incentives -------------------------------------------------------------------------
+
+/** available_at null = yours to use now; otherwise when it's back. */
+export type Incentive = {
+  venue_id: string; incentive_id: number; title: string; details: string | null; redeem_days: number; available_at: string | null;
+};
+
+/** Incentives at these breweries (empty while the brewery_incentives flag is off for you). */
+export async function incentiveStatus(venueIds: string[]) {
+  if (!venueIds.length) return new Map<string, Incentive>();
+  const rows = unwrap(await supabase.rpc('incentive_status', { p_venues: venueIds })) as Incentive[];
+  return new Map(rows.map((r) => [r.venue_id, r]));
+}
+
+export type RedeemResult =
+  | { ok: true; committed: boolean; redeemed_at?: string; available_at?: string }
+  | { ok: false; reason: 'too_far' | 'mock_location' | 'not_yet' | 'gone' | 'off'; available_at?: string };
+
+/** commit false = check you're at the brewery and it's available; true = the bartender's tap. */
+export async function redeemIncentive(id: number, fix: { lat: number; lon: number; mocked: boolean }, commit: boolean) {
+  return unwrap(await supabase.rpc('redeem_incentive', {
+    p_incentive: id, p_lat: fix.lat, p_lon: fix.lon, p_mocked: fix.mocked, p_commit: commit,
+  })) as RedeemResult;
+}
+
+export async function adminGetIncentive(venueId: string) {
+  const rows = unwrap(await supabase.rpc('admin_get_incentive', { p_venue: venueId })) as
+    { title: string; details: string | null; redeem_days: number; active: boolean }[];
+  return rows[0] ?? null;
+}
+
+/** Empty title turns the brewery's incentive off. */
+export async function adminSetIncentive(venueId: string, title: string, details: string, days: number) {
+  return unwrap(await supabase.rpc('admin_set_incentive', { p_venue: venueId, p_title: title, p_details: details, p_days: days }));
+}

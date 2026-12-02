@@ -5,12 +5,13 @@ import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
-import { ASKABLE, checkIn, isAdmin, cityProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { ASKABLE, checkIn, incentiveStatus, isAdmin, type Incentive, cityProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
 import { currentFix } from '@/lib/use-location';
 import { CHECKIN_FAIL } from '@/lib/checkin';
+import { IncentiveButton } from '@/components/incentive';
 import { remindAt } from '@/lib/reminders';
 import { useSession } from '@/lib/use-session';
 import { useTheme } from '@/hooks/use-theme';
@@ -44,6 +45,7 @@ export default function VenueScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mine, setMine] = useState<string[]>([]);
   const [admin, setAdmin] = useState(false);
+  const [incentive, setIncentive] = useState<Incentive | null>(null);
   // On focus, so the page shows staff edits after Edit listing.
   useFocusEffect(useCallback(() => {
     setLoadError(null);
@@ -55,6 +57,7 @@ export default function VenueScreen() {
     venueStatus(id).then(setStatus).catch(() => {});
     if (session) myCheckins(id).then(setMine).catch(() => {});
     if (session) isAdmin().then(setAdmin);
+    incentiveStatus([id]).then((m) => setIncentive(m.get(id) ?? null)).catch(() => {});
   }, [id, session]));
 
   async function onCheckIn() {
@@ -132,6 +135,7 @@ export default function VenueScreen() {
           </ThemedText>
         )}
       </View>
+      {incentive && <IncentiveButton inc={incentive} venueName={venue.name} signedIn={!!session} />}
       {(venue.menu_url || venue.taps_url) && (
         <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
           {venue.taps_url && <LinkChip label="What’s on tap" url={venue.taps_url} />}
