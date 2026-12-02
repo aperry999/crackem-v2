@@ -4,7 +4,7 @@ import { Alert, Pressable, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { adminUpdateVenue, getVenue, isAdmin, type GroupFit, type Venue, type VenueEdit } from '@/lib/api';
+import { adminGetIncentive, adminSetIncentive, adminUpdateVenue, getVenue, isAdmin, type GroupFit, type Venue, type VenueEdit } from '@/lib/api';
 import { dayHoursText, parseDayHours, WEEK_DAYS } from '@/lib/format';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -78,6 +78,9 @@ export default function EditListing() {
   const [days, setDays] = useState<Record<string, string>>({});
   const [fit, setFit] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // The brewery's incentive (one per brewery). Empty title = none / turned off.
+  const [inc, setInc] = useState({ title: '', details: '', days: '30' });
+  const [incBefore, setIncBefore] = useState({ title: '', details: '', days: '30' });
 
   function load(v: Venue) {
     setVenue(v);
@@ -90,7 +93,16 @@ export default function EditListing() {
   useEffect(() => {
     isAdmin().then(setAllowed);
     getVenue(id).then(load).catch((e) => Alert.alert('Couldn’t open it', e instanceof Error ? e.message : String(e)));
+    adminGetIncentive(id).then((i) => {
+      const v = i?.active ? { title: i.title, details: i.details ?? '', days: String(i.redeem_days) } : { title: '', details: '', days: '30' };
+      setInc(v);
+      setIncBefore(v);
+    }).catch(() => {});
   }, [id]);
+
+  const incDays = Number(inc.days);
+  const badIncDays = inc.title.trim() !== '' && !(Number.isInteger(incDays) && incDays >= 1 && incDays <= 365);
+  const incChanged = inc.title.trim() !== incBefore.title || inc.details.trim() !== incBefore.details || inc.days.trim() !== incBefore.days;
 
   const badDays = useMemo(() => WEEK_DAYS.filter(([k]) => parseDayHours(days[k] ?? '') === null).map(([, d]) => d), [days]);
 
@@ -115,10 +127,11 @@ export default function EditListing() {
 
   async function save() {
     const edit = changes();
-    if (!Object.keys(edit).length) return router.back();
+    if (!Object.keys(edit).length && !incChanged) return router.back();
     setBusy(true);
     try {
-      await adminUpdateVenue(id, edit);
+      if (Object.keys(edit).length) await adminUpdateVenue(id, edit);
+      if (incChanged) await adminSetIncentive(id, inc.title.trim(), inc.details.trim(), incDays || 30);
       router.back();
     } catch (e) {
       Alert.alert('Couldn’t save', e instanceof Error ? e.message : String(e));
@@ -209,7 +222,21 @@ export default function EditListing() {
         </View>
       ))}
 
-      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || badDays.length > 0} />
+      <Heading>Incentive</Heading>
+      <ThemedText themeColor="textSecondary" type="small">
+        What the brewery offers Crackem members, like “$1 off your first pint”. Leave it blank for none.
+      </ThemedText>
+      {([['title', 'Incentive', 'default'], ['details', 'Fine print (optional)', 'default'], ['days', 'Days before someone can use it again', 'number-pad']] as const).map(([k, label, kb]) => (
+        <View key={k} style={{ gap: 4 }}>
+          <ThemedText type="small" nativeID={`lbl-inc-${k}`}>{label}</ThemedText>
+          <TextInput accessibilityLabelledBy={`lbl-inc-${k}`} style={[input, k === 'days' && badIncDays && { borderColor: theme.amberInk }]}
+            value={inc[k]} keyboardType={kb} maxLength={k === 'title' ? 80 : k === 'details' ? 300 : 3}
+            onChangeText={(t) => setInc((s) => ({ ...s, [k]: t }))} />
+        </View>
+      ))}
+      {badIncDays && <ThemedText themeColor="amberInk" type="small">Days must be a number from 1 to 365.</ThemedText>}
+
+      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || badDays.length > 0 || badIncDays} />
     </Screen>
   );
 }

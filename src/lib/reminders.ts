@@ -13,9 +13,10 @@ if (Platform.OS !== 'web') {
   // Tapping the reminder opens the confirm screen for that check-in.
   Notifications.addNotificationResponseReceivedListener((r) => {
     const d = r.notification.request.content.data as {
-      checkin?: number; venue?: string; venueId?: string; done?: Record<string, string>;
+      checkin?: number; venue?: string; venueId?: string; done?: Record<string, string>; incentive?: boolean;
     };
-    if (d?.done) router.push({ pathname: '/checked-in', params: d.done });
+    if (d?.incentive && d.venueId) router.push({ pathname: '/venue/[id]', params: { id: d.venueId } });
+    else if (d?.done) router.push({ pathname: '/checked-in', params: d.done });
     else if (d?.checkin) router.push({ pathname: '/checking-in', params: { checkin: String(d.checkin), venue: d.venue ?? '', venueId: d.venueId ?? '' } });
   });
 }
@@ -68,4 +69,20 @@ export async function notifyCheckedIn(venueId: string, r: AutoCheckIn, onLeaving
     },
     trigger: null,
   }).catch(() => {});
+}
+
+/** "Your incentive is back": when a redeemed incentive's days have passed. Tapping opens the brewery. */
+export async function remindIncentiveBack(when: Date, venue: string, venueId: string, title: string) {
+  if (Platform.OS === 'web') return;
+  const perm = await Notifications.requestPermissionsAsync();
+  if (!perm.granted) return;
+  await Notifications.scheduleNotificationAsync({
+    identifier: `incentive-${venueId}`,
+    content: {
+      title: `${title} is back at ${venue}`,
+      body: 'Your incentive is ready to use again.',
+      data: { incentive: true, venueId },
+    },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: when },
+  });
 }
