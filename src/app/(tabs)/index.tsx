@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, RefreshControl, View } from 'react-native';
+import { ActivityIndicator, Image, RefreshControl, View } from 'react-native';
 
 import { EventsHome } from '@/components/events-home';
 import { PlacesHome } from '@/components/places-home';
@@ -22,6 +22,8 @@ export default function Today() {
   return (
     <Screen refreshControl={<RefreshControl refreshing={false} onRefresh={() => setReload((n) => n + 1)} />}>
       <View style={{ gap: 4 }}>
+        <Image source={require('../../../assets/images/logo.png')} accessibilityLabel="Crackem"
+          style={{ width: 150, height: 60, marginBottom: 6 }} resizeMode="contain" />
         <Eyebrow>{today.format(new Date()).toUpperCase()}</Eyebrow>
         <Title>Today</Title>
       </View>
