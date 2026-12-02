@@ -5,7 +5,7 @@ import { ActivityIndicator, Alert, Pressable, TextInput, View } from 'react-nati
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { addVenue, findVenues, type FoundVenue } from '@/lib/api';
-import { addressAt, searchPlaces, type OsmPlace } from '@/lib/osm';
+import { addressAt, geocodeAddress, searchPlaces, type OsmPlace } from '@/lib/osm';
 import { currentFix, useLocation } from '@/lib/use-location';
 import { useSession } from '@/lib/use-session';
 import { useTheme } from '@/hooks/use-theme';
@@ -28,6 +28,8 @@ export default function AddVenueScreen() {
   const [mapError, setMapError] = useState(false);
   const [pick, setPick] = useState<Pick | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addr, setAddr] = useState('');
+  const [addrHits, setAddrHits] = useState<OsmPlace[] | null>(null);
 
   async function search() {
     const q = name.trim();
@@ -45,6 +47,26 @@ export default function AddVenueScreen() {
     } finally {
       setSearching(false);
     }
+  }
+
+  async function findAddress() {
+    setBusy(true);
+    try {
+      setAddrHits(await geocodeAddress(addr.trim()));
+    } catch {
+      setAddrHits([]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** One we have but keep off the list: adding it makes it visible. */
+  function pickOurs(v: FoundVenue) {
+    if (!v.hidden || v.lat == null || v.lon == null) {
+      router.replace({ pathname: '/venue/[id]', params: { id: v.id } });
+      return;
+    }
+    setPick({ name: v.name, lat: v.lat, lon: v.lon, address: v.address, town: v.town, website: null, osm: null });
   }
 
   async function imHere() {
@@ -70,7 +92,7 @@ export default function AddVenueScreen() {
           r.reason === 'outside_area' ? 'Crackem covers the US for now.' : 'You’ve added three today. Try again tomorrow.');
         return;
       }
-      if (r.existing) Alert.alert('Already on Crackem', `${r.name} is already here. Opening it now.`);
+      if (r.existing && r.name !== pick.name) Alert.alert('Already on Crackem', `${r.name} is already here. Opening it now.`);
       router.replace({ pathname: '/venue/[id]', params: { id: r.venue_id } });
     } catch (e) {
       Alert.alert('Couldn’t add it', e instanceof Error ? e.message : String(e));
@@ -145,7 +167,7 @@ export default function AddVenueScreen() {
         <View style={{ gap: 8 }}>
           <Heading>Already on Crackem</Heading>
           {ours.map((v) => row(v.id, v.name, [v.address ?? v.town, v.miles != null ? `${v.miles.toFixed(1)} mi` : null].filter(Boolean).join(' · ') || null,
-            () => router.replace({ pathname: '/venue/[id]', params: { id: v.id } })))}
+            () => pickOurs(v)))}
         </View>
       )}
       {map && (
@@ -161,6 +183,14 @@ export default function AddVenueScreen() {
           <Heading>Not there?</Heading>
           <ThemedText type="small" themeColor="textSecondary">If you’re at the brewery now, we’ll pin it where you are.</ThemedText>
           <Button kind="quiet" label={busy ? 'Finding you…' : 'I’m here now'} onPress={imHere} disabled={busy || name.trim().length < 2} />
+          <ThemedText nativeID="addr-label" type="small" themeColor="textSecondary">Not there? Type its street address.</ThemedText>
+          <TextInput accessibilityLabelledBy="addr-label" style={input} value={addr} onChangeText={setAddr}
+            placeholder="790 W Minneola Ave, Clermont FL" placeholderTextColor={theme.textSecondary}
+            returnKeyType="search" onSubmitEditing={findAddress} maxLength={160} />
+          <Button kind="quiet" label="Find address" onPress={findAddress} disabled={busy || addr.trim().length < 6 || name.trim().length < 2} />
+          {addrHits?.length === 0 && <ThemedText type="small" themeColor="textSecondary">Couldn’t find that address. Try adding the city and state.</ThemedText>}
+          {addrHits?.map((p) => row(p.osm, p.address ?? p.name, null,
+            () => setPick({ ...p, name: name.trim(), website: null })))}
         </View>
       )}
     </Screen>

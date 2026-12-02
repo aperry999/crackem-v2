@@ -52,3 +52,11 @@ export async function addressAt(lat: number, lon: number): Promise<{ address: st
   const p = toPlace((await r.json()) as Raw);
   return { address: p.address, town: p.town };
 }
+
+/** A street address typed by the person (US), for adding a brewery they're not at. */
+export async function geocodeAddress(q: string): Promise<OsmPlace[]> {
+  const qs = new URLSearchParams({ q, format: 'jsonv2', addressdetails: '1', limit: '3', countrycodes: 'us' });
+  const r = await fetch(`${BASE}/search?${qs}`, { headers: HEADERS });
+  if (!r.ok) throw new Error(`Address search failed (${r.status})`);
+  return ((await r.json()) as Raw[]).map(toPlace);
+}
