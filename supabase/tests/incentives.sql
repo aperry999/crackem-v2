@@ -30,3 +30,15 @@ select available_at is null as available from incentive_status(array['ipb']);
 select admin_set_incentive('ipb', '', null, null);
 select count(*) from incentive_status(array['ipb']);
 select title, active from admin_get_incentive('ipb');
+\echo 7 redeeming checks you in with no wait; arrival_incentive
+select admin_set_incentive('ipb', 'Free taster', null, 7);
+delete from incentive_redemptions;
+delete from checkins where venue_id = 'ipb';
+select arrival_incentive('ipb') ->> 'title' as arrival;
+select (redeem_incentive(:inc, :lat, :lon, false, true) -> 'checkin' ->> 'ok') as checked_in;
+select method, status from checkins where venue_id = 'ipb';
+select arrival_incentive('ipb') as arrival_after;
+\echo 8 already checked in: redeem does not add another
+update incentive_redemptions set redeemed_at = now() - interval '8 days';
+select (redeem_incentive(:inc, :lat, :lon, false, true) -> 'checkin') as checkin_again;
+select count(*) from checkins where venue_id = 'ipb';

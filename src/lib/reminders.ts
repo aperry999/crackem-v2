@@ -1,5 +1,6 @@
 // The "your check-in is ready" reminder for the 15-minute timer, and the "you're checked in"
 // notice for automatic check-ins.
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { Platform } from 'react-native';
@@ -84,5 +85,23 @@ export async function remindIncentiveBack(when: Date, venue: string, venueId: st
       data: { incentive: true, venueId },
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: when },
+  });
+}
+
+/** Arrived where an incentive is waiting. At most once a day per brewery. Tapping opens the brewery. */
+export async function notifyIncentiveHere(venueId: string, inc: { title: string; venue_name: string }) {
+  if (Platform.OS === 'web') return;
+  const key = `incentive-here-${venueId}`;
+  const today = new Date().toDateString();
+  if ((await AsyncStorage.getItem(key).catch(() => null)) === today) return;
+  await AsyncStorage.setItem(key, today).catch(() => {});
+  await Notifications.scheduleNotificationAsync({
+    identifier: key,
+    content: {
+      title: `🎁 ${inc.title} at ${inc.venue_name}`,
+      body: 'Your incentive is ready. Tap to use it, and it checks you in too.',
+      data: { incentive: true, venueId },
+    },
+    trigger: null,
   });
 }
