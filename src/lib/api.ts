@@ -232,3 +232,9 @@ export async function breweriesSupported() {
   const { data } = await supabase.from('checkins').select('venue_id').eq('status', 'confirmed');
   return new Set(((data ?? []) as { venue_id: string }[]).map((r) => r.venue_id)).size;
 }
+
+/** The nightly city you're in (within 60 miles), or null outside them. */
+export async function myCity(lat: number, lon: number) {
+  const rows = unwrap(await supabase.rpc('my_city', { p_lat: lat, p_lon: lon })) as { id: string; name: string }[];
+  return rows[0] ?? null;
+}
