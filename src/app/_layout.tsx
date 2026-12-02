@@ -23,6 +23,7 @@ export default function RootLayout() {
         <Stack.Screen name="venue/[id]" />
         <Stack.Screen name="suggest/[id]" />
         <Stack.Screen name="add-venue" />
+        <Stack.Screen name="edit/[id]" />
         <Stack.Screen name="checking-in" options={{ presentation: 'modal' }} />
         <Stack.Screen name="checked-in" options={{ presentation: 'modal' }} />
       </Stack>

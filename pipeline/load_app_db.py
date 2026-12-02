@@ -239,9 +239,9 @@ def main():
     except urllib.error.HTTPError:
         print("  venues.menu_url/taps_url missing (migration not run yet): links not loaded")
         venues = [{k: x for k, x in v.items() if k not in ("menu_url", "taps_url")} for v in venues]
-    # Hours a brewery set itself (hours_source='brewery') are never overwritten by website hours.
+    # Hours a brewery or Crackem staff set (hours_source brewery|crackem) are never overwritten by website hours.
     # PostgREST bulk upserts need the same keys on every row, so the two groups go separately.
-    branded = {v["id"] for v in db.call("GET", "/venues?select=id&hours_source=eq.brewery") or []}
+    branded = {v["id"] for v in db.call("GET", "/venues?select=id&hours_source=in.(brewery,crackem)") or []}
     plain = [{**v, "hours": v.get("hours"), "hours_source": v.get("hours_source")}
              for v in venues if v["id"] not in branded]
     managed = [{k: x for k, x in v.items() if k not in ("hours", "hours_source")}
