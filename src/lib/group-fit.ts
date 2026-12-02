@@ -41,13 +41,15 @@ const spanLabel = (f: NonNullable<FoodTonight>, now: Date) => {
 export function foodSummary(gf: GroupFit, food: FoodTonight, now = new Date()): { text: string; has: boolean | null } {
   const kitchen = gf.kitchen?.value;
   const trucks = gf.food_trucks?.value;
+  // kitchen yes + types food_hall = the taproom sits in a food hall (food from the vendors around it)
+  const kitchenLabel = gf.kitchen?.types?.includes('food_hall') ? 'Food hall' : 'Kitchen';
   if (food) {
     const name = food.title.replace(/^food truck:\s*/i, '').replace(/\s*food truck$/i, '');
     const when = spanLabel(food, now);
     const what = isTruck(food.title) ? `Food truck: ${name}` : name;
-    return { text: [kitchen === 'yes' ? 'Kitchen' : null, what + (when ? `, ${when}` : '')].filter(Boolean).join(' + '), has: true };
+    return { text: [kitchen === 'yes' ? kitchenLabel : null, what + (when ? `, ${when}` : '')].filter(Boolean).join(' + '), has: true };
   }
-  if (kitchen === 'yes') return { text: 'Kitchen', has: true };
+  if (kitchen === 'yes') return { text: kitchenLabel, has: true };
   if (trucks === 'regular') return { text: 'Usually a food truck · tonight’s not posted', has: null };
   if (kitchen === 'no' && trucks === 'none') return { text: 'No food on site', has: false };
   return { text: 'Food unconfirmed', has: null };

@@ -23,3 +23,13 @@ select admin_update_venue('ipb', '{"fit":{"dogs":"unknown"},"status":"closed","h
 select status, hours_source, group_fit->'dogs' dogs from venues where id='ipb';
 update venues set status='active' where id='ipb';
 select status from venues where id='ipb';
+
+-- Food hall: stored as kitchen yes + types food_hall, so it counts as food on site.
+select set_config('test.uid','99999999-9999-9999-9999-999999999999', false);
+select admin_update_venue('ipb', '{"fit":{"kitchen":"food_hall"}}') -> 'group_fit' -> 'kitchen';
+do $$ begin
+  if (select group_fit #>> '{kitchen,value}' from venues where id = 'ipb') <> 'yes'
+     or (select group_fit #> '{kitchen,types}' from venues where id = 'ipb') <> '["food_hall"]' then
+    raise exception 'food hall not stored';
+  end if;
+end $$;
