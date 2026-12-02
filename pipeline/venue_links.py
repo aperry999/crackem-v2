@@ -4,8 +4,12 @@ For each venue in daily/venue-websites.csv, robots.txt honoured, reads the home 
   * taps: a link to what's on tap ("On tap", "Tap list", "Draft list", "Beer menu", "What's
     pouring", or a tap-list service such as Untappd, Taplist.io, BeerMenus, DigitalPour)
   * menu: a link to the food menu ("Food menu", "Kitchen", "Food", "Eat", else plain "Menu")
-Writes daily/venue-links.json {venue_id: {"menu": url|null, "taps": url|null, "checked": date}}.
-load_app_db.py copies them to venues.menu_url / venues.taps_url.
+  * email: the address the brewery publishes on its home or contact page (mailto: links and
+    plain text), for the first-check-in note. Its own domain and info@/hello@-style addresses
+    first; never jobs@/press@ etc. Nothing is taken from a site that says not to harvest or
+    send unsolicited email.
+Writes daily/venue-links.json {venue_id: {"menu", "taps", "email", "email_source", "checked"}}.
+load_app_db.py copies them to venues.menu_url / taps_url / admin_email.
 
 Usage: python3 venue_links.py <event-finder dir> [--only id,id]
 """
@@ -26,6 +30,22 @@ FOOD_TEXT = re.compile(r"food\s*menu|kitchen|\bfood\b|\beat\b|\bdining\b|\bbites
 MENU_TEXT = re.compile(r"^\s*(our\s*)?menus?\s*$", re.I)
 SKIP = re.compile(r"facebook|instagram|twitter|x\.com|tiktok|yelp|google\.|doordash|ubereats|grubhub|mailto:|tel:|javascript:|/shop\b|/store\b|/cart\b|merch|gift-?card", re.I)
 BEERS_TEXT = re.compile(r"^\s*(our\s*)?beers?\s*$", re.I)   # "Beers" nav: the beer list, if nothing better
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}")
+# Sites that ask not to be emailed: "do not harvest", "no unsolicited email", "not consent to ...".
+NO_HARVEST = re.compile(r"(do\s*not|don'?t|no|not\s+be)\s+(harvest|collect)\w*[^.]{0,40}e-?mail|"
+                        r"e-?mail\s+addresses?[^.]{0,60}(not|never)\s+(be\s+)?(harvest|collect|used\s+for\s+(unsolicited|commercial))|"
+                        r"no\s+(unsolicited|commercial|marketing|sales)\s+(e-?mails?|solicitations?)|"
+                        r"(do\s*not|don'?t|not)\s+(consent\s+to\s+(receive|receiving)\s+)?(send\s+)?(us\s+)?unsolicited|"
+                        r"no\s+solicit", re.I)
+BAD_LOCAL = re.compile(r"^(jobs?|careers?|employment|hiring|resumes?|hr|press|media|privacy|legal|abuse|"
+                       r"no-?reply|do-?not-?reply|webmaster|postmaster|admin|support|billing|accounting|"
+                       r"invoices?|ap|ar|payables|donations?|sponsorships?|wholesale|distribution|sales)$", re.I)
+BAD_DOMAIN = re.compile(r"(example|sentry|wixpress|wix|squarespace|godaddy|domain|yourdomain|email|"
+                        r"sentry-next|mysite|website|shopify|untappd|toasttab)\.(com|io|net|org)$", re.I)
+GOOD_LOCAL = re.compile(r"^(info|hello|hi|contact|taproom|tap\s*room|cheers|beer|brewery|events?|"
+                        r"office|team|owner|general|inquiries|howdy|crew)$", re.I)
+CONTACT_TEXT = re.compile(r"contact|about|visit|find\s+us|info", re.I)
+FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "me.com", "comcast.net"}
 
 
 def get(url, limit=3_000_000):
@@ -52,14 +72,105 @@ def other_location(u, vid, avoid=frozenset()):
     return any(re.search(rf"\b{re.escape(w)}\b", path.replace("-", " ").replace("/", " ")) for w in avoid)
 
 
-def links(url, vid="", avoid=frozenset()):
-    """(menu, taps) from the brewery's home page, or (None, None)."""
+def page_emails(soup):
+    """Emails a page publishes (mailto: links first, then visible text), and whether the page
+    asks not to be emailed."""
+    text = " ".join(soup.get_text(" ").split())
+    if NO_HARVEST.search(text):
+        return [], True
+    found = []
+    for a in soup.find_all("a", href=True):
+        if a["href"].lower().startswith("mailto:"):
+            found.append(urllib.parse.unquote(a["href"][7:].split("?")[0]).strip())
+    found += EMAIL.findall(text)
+    out = []
+    for e in found:
+        e = e.strip(" .,;:").lower()
+        local, _, dom = e.partition("@")
+        if (EMAIL.fullmatch(e) and e not in out and not BAD_LOCAL.match(local) and not BAD_DOMAIN.search(dom)
+                and not re.search(r"\.(png|jpe?g|gif|webp|svg|css|js)$", dom)):
+            out.append(e)
+    return out, False
+
+
+def best_email(candidates, site_url):
+    """The brewery's general address: its own domain first, then info@/hello@-style, then
+    a free-mail address (plenty of small breweries use Gmail)."""
+    host = urllib.parse.urlparse(site_url).netloc.lower().removeprefix("www.")
+    root = ".".join(host.split(".")[-2:])
+
+    def rank(e):
+        local, _, dom = e.partition("@")
+        own = dom == root or dom.endswith("." + root)
+        return (0 if own else 1 if dom in FREE_MAIL else 2, 0 if GOOD_LOCAL.match(local) else 1, candidates.index(e))
+    ok = [e for e in candidates if rank(e)[0] < 2]     # never an agency's or web designer's address
+    return min(ok, key=rank) if ok else None
+
+
+def soup_of(url):
     from bs4 import BeautifulSoup
     got = get(url)
     if not got:
         return None, None
     html, final = got
-    soup = BeautifulSoup(html.decode("utf-8", "replace"), "html.parser")
+    return BeautifulSoup(html.decode("utf-8", "replace"), "html.parser"), final
+
+
+def email(url, soup=None, final=None):
+    """(email, page it was found on) from the home page, else the contact/about page; or
+    (None, None). Nothing at all if either page asks not to be emailed."""
+    if soup is None:
+        soup, final = soup_of(url)
+    if soup is None:
+        return None, None
+    found, refused = page_emails(soup)
+    if refused:
+        return None, None
+    pages = [final]
+    if not best_email(found, final):
+        home = urllib.parse.urlparse(final).netloc.removeprefix("www.")
+        cands = []
+        for a in soup.find_all("a", href=True):
+            hint = " ".join([a.get_text(" "), a["href"]])
+            u = urllib.parse.urljoin(final, a["href"].strip()).split("#")[0]
+            p = urllib.parse.urlparse(u)
+            if (CONTACT_TEXT.search(hint) and p.scheme in ("http", "https") and not SKIP.search(u)
+                    and p.netloc.removeprefix("www.") == home and u.rstrip("/") != final.rstrip("/") and u not in cands):
+                cands.append(u)
+        cands.sort(key=lambda u: 0 if "contact" in u.lower() else 1)   # the contact page first
+        for u in cands[:2]:
+            sub, sub_final = soup_of(u)
+            if sub is None:
+                continue
+            more, refused = page_emails(sub)
+            if refused:
+                return None, None
+            found += [e for e in more if e not in found]
+            pages.append(sub_final)
+            if best_email(found, final):
+                break
+    best = best_email(found, final)
+    if not best:
+        return None, None
+    return best, pages[0] if best in page_emails(soup)[0] else pages[-1]   # page it was published on
+
+
+def read_site(url, vid="", avoid=frozenset()):
+    """{"menu", "taps", "email", "email_source"} from the brewery's website (all None if unreachable)."""
+    soup, final = soup_of(url)
+    if soup is None:
+        return {"menu": None, "taps": None, "email": None, "email_source": None}
+    menu, taps = links(url, vid, avoid, soup, final)
+    e, src = email(url, soup, final)
+    return {"menu": menu, "taps": taps, "email": e, "email_source": src}
+
+
+def links(url, vid="", avoid=frozenset(), soup=None, final=None):
+    """(menu, taps) from the brewery's home page, or (None, None)."""
+    if soup is None:
+        soup, final = soup_of(url)
+    if soup is None:
+        return None, None
     taps = food = menu = beers = None
     home = urllib.parse.urlparse(final)
     for a in soup.find_all("a", href=True):
@@ -102,12 +213,13 @@ def main():
         mine = set(vid.split("-"))
         avoid = frozenset(w for other, u in sites.items() if u == url and other != vid
                           for w in other.split("-") if w not in mine and len(w) > 3)
-        menu, taps = links(url, vid, avoid)
-        out[vid] = {"menu": menu, "taps": taps, "checked": today}
-        print(f"{vid:32} menu={menu or '-'}  taps={taps or '-'}")
+        r = read_site(url, vid, avoid)
+        out[vid] = {**r, "checked": today}
+        print(f"{vid:32} menu={r['menu'] or '-'}  taps={r['taps'] or '-'}  email={r['email'] or '-'}")
     json.dump(out, open(out_path, "w"), indent=1, sort_keys=True)
     print(f"{sum(1 for v in out.values() if v['menu'])} with a menu link, "
-          f"{sum(1 for v in out.values() if v['taps'])} with a tap list, of {len(out)}")
+          f"{sum(1 for v in out.values() if v['taps'])} with a tap list, "
+          f"{sum(1 for v in out.values() if v.get('email'))} with an email, of {len(out)}")
     return 0
 
 
