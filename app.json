@@ -43,7 +43,7 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "Crackem uses your location to show what is happening at breweries near you tonight and to confirm check-ins.",
-          "locationAlwaysAndWhenInUsePermission": "If you turn on “Count time before I open the app”, Crackem notes when you arrive at or leave a nearby brewery so your check-in counts the time you’ve already spent there. It never records where else you go.",
+          "locationAlwaysAndWhenInUsePermission": "If you turn on “Check me in automatically”, Crackem notes when you arrive at or leave a nearby brewery and checks you in after 15 minutes there. It never records where else you go.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true
         }

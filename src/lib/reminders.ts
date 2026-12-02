@@ -1,4 +1,5 @@
-// The "your check-in is ready" reminder for the 15-minute timer.
+// The "your check-in is ready" reminder for the 15-minute timer, and the "you're checked in"
+// notice for automatic check-ins.
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { Platform } from 'react-native';
@@ -11,8 +12,11 @@ if (Platform.OS !== 'web') {
   });
   // Tapping the reminder opens the confirm screen for that check-in.
   Notifications.addNotificationResponseReceivedListener((r) => {
-    const d = r.notification.request.content.data as { checkin?: number; venue?: string; venueId?: string };
-    if (d?.checkin) router.push({ pathname: '/checking-in', params: { checkin: String(d.checkin), venue: d.venue ?? '', venueId: d.venueId ?? '' } });
+    const d = r.notification.request.content.data as {
+      checkin?: number; venue?: string; venueId?: string; done?: Record<string, string>;
+    };
+    if (d?.done) router.push({ pathname: '/checked-in', params: d.done });
+    else if (d?.checkin) router.push({ pathname: '/checking-in', params: { checkin: String(d.checkin), venue: d.venue ?? '', venueId: d.venueId ?? '' } });
   });
 }
 
@@ -34,4 +38,34 @@ export async function remindAt(when: Date, checkin: number, venue: string, venue
 export async function cancelReminder(checkin: number) {
   if (Platform.OS === 'web') return;
   await Notifications.cancelScheduledNotificationAsync(`checkin-${checkin}`).catch(() => {});
+}
+
+/** What the server returns for an automatic (or on-leaving) check-in. */
+export type AutoCheckIn = {
+  ok: boolean; checkin_id?: number; venue_name?: string; first_visit?: boolean;
+  visited?: number; total?: number; reward_grant_id?: number | null;
+};
+
+export async function notifyCheckedIn(venueId: string, r: AutoCheckIn, onLeaving: boolean) {
+  if (Platform.OS === 'web' || !r.checkin_id) return;
+  const venue = r.venue_name ?? 'the brewery';
+  const extra = [
+    r.first_visit && r.total ? `First visit: ${r.visited} of ${r.total} breweries.` : '',
+    r.reward_grant_id ? 'You got a reward. Tap to see it.' : '',
+  ].filter(Boolean).join(' ');
+  await Notifications.scheduleNotificationAsync({
+    identifier: `checked-in-${r.checkin_id}`,
+    content: {
+      title: onLeaving ? `Checked in at ${venue}` : `You’re checked in at ${venue}`,
+      body: extra || (onLeaving ? 'Your visit counted.' : 'Cheers! Your visit counts.'),
+      data: {
+        done: {
+          venue, venueId, checkin: String(r.checkin_id), visited: String(r.visited ?? ''),
+          total: String(r.total ?? ''), first: r.first_visit ? '1' : '', grant: r.reward_grant_id ? String(r.reward_grant_id) : '',
+          ask: '',
+        },
+      },
+    },
+    trigger: null,
+  }).catch(() => {});
 }
