@@ -18,7 +18,7 @@ export default function City() {
   const [p, setP] = useState<{ visited: number; total: number } | null>(null);
   const [supported, setSupported] = useState<number | null>(null);
   useEffect(() => {
-    if (coords) myCity(coords.lat, coords.lon).then(setCity).catch(() => setCity(null));
+    if (coords) myCity(coords.lat, coords.lon).then(setCity).catch(() => setCity({ id: 'orlando', name: 'Orlando' }));
   }, [coords]);
   useEffect(() => {
     if (session && city) cityProgress(city.id).then(setP).catch(() => {});
