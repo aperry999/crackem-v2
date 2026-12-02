@@ -135,10 +135,12 @@ export default function VenueScreen() {
         </View>
       )}
       <HoursAndAddress venue={venue} />
-      <Card style={{ alignItems: 'flex-start' }}>
-        <TierBadge tier={venue.tier} />
-        <ThemedText type="small" style={{ flex: 1 }}>{TIER_LINE[venue.tier]}</ThemedText>
-      </Card>
+      {venue.tier === 'verified' && (
+        <Card style={{ alignItems: 'flex-start' }}>
+          <TierBadge tier={venue.tier} />
+          <ThemedText type="small" style={{ flex: 1 }}>{TIER_LINE.verified}</ThemedText>
+        </Card>
+      )}
 
       <WhatsHere venue={venue} food={tonight.find((e) => e.category?.startsWith('food_truck') && (!e.ends_at || new Date(e.ends_at) > new Date())) ?? null} />
 
