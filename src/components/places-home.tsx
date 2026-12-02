@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -26,7 +27,14 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
 
   if (error) return <ThemedText themeColor="warn">{error}</ThemedText>;
   if (!places) return <ActivityIndicator color={theme.amber} />;
-  if (places.length === 0) return <ThemedText themeColor="textSecondary">No breweries near you yet.</ThemedText>;
+  if (places.length === 0) {
+    return (
+      <View style={{ gap: 10 }}>
+        <ThemedText themeColor="textSecondary">No breweries near you yet.</ThemedText>
+        <AddBreweryLink />
+      </View>
+    );
+  }
 
   const group = [prefs.with_kids && 'kids', prefs.with_dog && 'a dog'].filter(Boolean).join(' and ');
   const now = new Date();
@@ -51,6 +59,7 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
       {shown.map(({ p, food }, i) => (
         <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} />
       ))}
+      <AddBreweryLink />
     </View>
   );
 }
@@ -116,4 +125,14 @@ export function checkedInLabel(at: string | null | undefined, now = new Date()) 
   const d = new Date(at);
   if (d.toDateString() === now.toDateString()) return 'Checked in today';
   return `Checked in ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+}
+
+/** "Missing a brewery?" at the foot of the list. */
+export function AddBreweryLink() {
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push('/add-venue')}
+      style={({ pressed }) => ({ minHeight: 48, justifyContent: 'center', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}>
+      <ThemedText type="smallBold" themeColor="amberInk">Missing a brewery? Add it ›</ThemedText>
+    </Pressable>
+  );
 }

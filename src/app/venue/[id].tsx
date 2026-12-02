@@ -163,6 +163,8 @@ export default function VenueScreen() {
       {checkedInRecently
         ? <Button label="Checked in ✓" onPress={() => {}} disabled />
         : <Button label={busy ? 'Checking in…' : 'I’m here: check in'} onPress={onCheckIn} disabled={busy} />}
+      <Button kind="quiet" label="Suggest an update"
+        onPress={() => router.push({ pathname: '/suggest/[id]', params: { id, name: venue.name, hasHours: venue.hours ? '1' : '' } })} />
     </Screen>
   );
 }
@@ -252,7 +254,20 @@ function HoursAndAddress({ venue }: { venue: Venue }) {
               style={{ flex: 1, fontWeight: d.key === today ? 700 : 400 }}>{d.text}</ThemedText>
           </View>
         )) : <ThemedText type="small" themeColor="textSecondary">Not published. Check their website or Instagram.</ThemedText>}
+        {week && <HoursNote venue={venue} />}
       </View>
     </Card>
   );
+}
+
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** What visitors told us about these hours, newest first. */
+function HoursNote({ venue }: { venue: Venue }) {
+  const ok = venue.hours_confirmed_at, bad = venue.hours_disputed_at;
+  if (bad && (!ok || bad > ok)) {
+    return <ThemedText type="small" themeColor="warn">A visitor says these hours may be off ({shortDate(bad)}). We’re checking.</ThemedText>;
+  }
+  if (ok) return <ThemedText type="small" themeColor="open">✓ Confirmed by a visitor {shortDate(ok)}</ThemedText>;
+  return null;
 }
