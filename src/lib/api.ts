@@ -234,6 +234,23 @@ export async function myCheckins(venueId: string) {
   return ((data ?? []) as { confirmed_at: string }[]).map((r) => r.confirmed_at);
 }
 
+export type VisitedVenue = { venue_id: string; name: string; town: string | null; last_visit: string; visits: number };
+
+/** The breweries you've checked into (confirmed), most recent visit first; one city, or anywhere. */
+export async function myVisited(market?: string | null) {
+  let q = supabase.from('checkins').select('venue_id, confirmed_at, venues!inner(name, town, market_id, status)')
+    .eq('status', 'confirmed').order('confirmed_at', { ascending: false });
+  if (market) q = q.eq('venues.market_id', market).eq('venues.status', 'active');
+  const rows = unwrap(await q) as unknown as { venue_id: string; confirmed_at: string; venues: { name: string; town: string | null } }[];
+  const by = new Map<string, VisitedVenue>();
+  for (const r of rows) {
+    const v = by.get(r.venue_id);
+    if (v) v.visits += 1;
+    else by.set(r.venue_id, { venue_id: r.venue_id, name: r.venues.name, town: r.venues.town, last_visit: r.confirmed_at, visits: 1 });
+  }
+  return [...by.values()];
+}
+
 /** How many different breweries you've checked into (confirmed), anywhere. */
 export async function breweriesSupported() {
   const { data } = await supabase.from('checkins').select('venue_id').eq('status', 'confirmed');
