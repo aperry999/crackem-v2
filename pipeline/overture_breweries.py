@@ -125,6 +125,25 @@ def clean(rows):
     return out
 
 
+CITY_RADIUS_MI = 50
+
+
+def miles(a, b, c, d):
+    import math
+    p = math.pi / 180
+    return 3958.8 * 2 * math.asin(math.sqrt(math.sin((c - a) * p / 2) ** 2
+                                            + math.cos(a * p) * math.cos(c * p) * math.sin((d - b) * p / 2) ** 2))
+
+
+def city_centers(path):
+    """Nightly cities (event-finder daily/markets.csv). Their registry is the only venue list
+    there, so Overture breweries within 50 miles stay hidden (status 'city_guide')."""
+    import csv
+    if not os.path.exists(path):
+        return []
+    return [(float(r["center_lat"]), float(r["center_lon"])) for r in csv.DictReader(open(path)) if r.get("center_lat")]
+
+
 def rpc(url, key, name, body):
     req = urllib.request.Request(url.rstrip("/") + f"/rest/v1/rpc/{name}", method="POST",
                                  data=json.dumps(body).encode(),
@@ -137,6 +156,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--out", default="")
+    ap.add_argument("--markets", default="/mnt/project-files/event-finder/daily/markets.csv")
     a = ap.parse_args()
     release, raw = fetch()
     venues = clean(raw)
@@ -151,10 +171,19 @@ def main():
     if not url or not key:
         print("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set", file=sys.stderr)
         return 2
+    centers = city_centers(a.markets)
+    in_city = [v["id"] for v in venues if any(miles(v["lat"], v["lon"], la, lo) < CITY_RADIUS_MI for la, lo in centers)]
     loaded = 0
     for i in range(0, len(venues), 500):
         loaded += rpc(url, key, "upsert_overture_venues", {"p_rows": venues[i:i + 500]}) or 0
-    print(f"loaded {loaded} (the rest are already in a nightly city's registry)")
+    for i in range(0, len(in_city), 100):
+        req = urllib.request.Request(
+            url.rstrip("/") + f"/rest/v1/venues?id=in.({','.join(in_city[i:i + 100])})", method="PATCH",
+            data=json.dumps({"status": "city_guide"}).encode(),
+            headers={"apikey": key, "Content-Type": "application/json", "Prefer": "return=minimal"})
+        urllib.request.urlopen(req, timeout=60)
+    print(f"loaded {loaded} (the rest are already in a nightly city's registry); "
+          f"{len(in_city)} inside a city guide's 50 miles kept hidden")
     return 0
 
 
