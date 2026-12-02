@@ -40,3 +40,44 @@ export function weekHours(hours: unknown): { key: string; day: string; text: str
     text: h[key]?.length ? h[key]!.map(([a, b]) => `${hhmm(a)}–${hhmm(b)}`).join(', ') : 'Closed',
   }));
 }
+
+/** "3pm", "3:30 pm", "15:00", "noon", "midnight" -> "15:00" (midnight -> "00:00", as the nightly hours read writes it); null if unreadable. */
+export function parseTime(t: string): string | null {
+  const s = t.trim().toLowerCase().replace(/\./g, '');
+  if (s === 'noon') return '12:00';
+  if (s === 'midnight' || s === '12am') return '00:00';
+  const m = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] ?? 0);
+  const ap = m[3]?.[0];
+  if (min > 59 || h > 23 || (ap && (h < 1 || h > 12))) return null;
+  if (ap === 'p' && h !== 12) h += 12;
+  if (ap === 'a' && h === 12) h = 0;
+  if (!ap && !m[2] && h < 12) return null;   // "3" alone is ambiguous: say 3pm or 15:00
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+/** One day's hours as typed ("3pm-11pm", "11am-2pm, 5pm-10pm", "closed", blank) -> ranges; null if unreadable. */
+export function parseDayHours(text: string): [string, string][] | null {
+  const s = text.trim().toLowerCase();
+  if (!s || s === 'closed') return [];
+  const out: [string, string][] = [];
+  for (const part of s.split(/[,;&]|\band\b/)) {
+    if (!part.trim()) continue;
+    const [a, b, extra] = part.split(/\s*(?:-|–|—|\bto\b)\s*/);
+    if (extra !== undefined || !a || !b) return null;
+    const ta = parseTime(a), tb = parseTime(b);
+    if (!ta || !tb) return null;
+    out.push([ta, tb]);
+  }
+  return out;
+}
+
+/** Weekly hours -> one editable line per day (Monday first). */
+export function dayHoursText(hours: unknown): Record<string, string> {
+  const h = (hours && typeof hours === 'object' ? hours : {}) as Record<string, [string, string][] | undefined>;
+  return Object.fromEntries(DAYS.map(([key]) => [key, h[key]?.length ? h[key]!.map(([a, b]) => `${hhmm(a)}-${hhmm(b)}`).join(', ') : hours ? 'Closed' : '']));
+}
+
+export const WEEK_DAYS = DAYS;

@@ -106,7 +106,7 @@ def main():
         found, patch = [], {}
         if url and not v.get("website"):
             patch["website"] = url
-        if (site or bio) and v.get("hours_source") != "brewery":
+        if (site or bio) and v.get("hours_source") not in ("brewery", "crackem"):
             try:
                 ans = extract(client, {"venue_name": v["name"], "address": v.get("address")}, [], url, site, handle, bio)
                 hours = valid(ans)

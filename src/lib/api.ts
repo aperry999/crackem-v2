@@ -2,6 +2,9 @@ import { supabase } from './supabase';
 
 export type Tier = 'listed' | 'connected' | 'verified';
 
+/** crackem = set by Crackem staff with Edit listing (the nightly read leaves it alone). */
+export type HoursSource = 'website' | 'instagram' | 'brewery' | 'crackem' | null;
+
 export type FeedEvent = {
   event_id: string;
   title: string;
@@ -21,7 +24,7 @@ export type NearbyVenue = {
   name: string;
   tier: Tier;
   hours: unknown;
-  hours_source: 'website' | 'instagram' | 'brewery' | null;
+  hours_source: HoursSource;
   town: string | null;
   miles: number;
 };
@@ -35,7 +38,7 @@ export type Venue = {
   website: string | null;
   instagram_handle: string | null;
   hours: unknown;
-  hours_source: 'website' | 'instagram' | 'brewery' | null;
+  hours_source: HoursSource;
   group_fit: GroupFit;
   address?: string | null;
   google_place_id?: string | null;
@@ -43,6 +46,8 @@ export type Venue = {
   taps_url?: string | null;   // what's on tap
   hours_confirmed_at?: string | null;   // a visitor said the hours are right
   hours_disputed_at?: string | null;    // a visitor said they're wrong (cleared by a later confirm)
+  status?: string;
+  community_fit?: GroupFit;
 };
 
 export type VenueEvent = {
@@ -168,7 +173,7 @@ export type HomePlace = {
   closes_at: string | null;
   opens_at: string | null;        // closed now but opens later today
   last_checkin?: string | null;   // your latest confirmed check-in here
-  hours_source: 'website' | 'instagram' | 'brewery' | null;
+  hours_source: HoursSource;
   fits: boolean | null;           // null = unconfirmed for the saved group
   group_fit: GroupFit;
   food_title: string | null;      // tonight's food truck or food special from the event feed
@@ -279,4 +284,24 @@ export type MapVenue = {
 /** Every brewery within radiusMi of a point (the map's center), nearest first, at most 300. */
 export async function mapVenues(lat: number, lon: number, radiusMi: number) {
   return unwrap(await supabase.rpc('map_venues', { p_lat: lat, p_lon: lon, p_radius_mi: radiusMi })) as MapVenue[];
+}
+
+// Edit listing (Crackem staff only) ---------------------------------------------------------
+
+/** True when the signed-in account is Crackem staff. */
+export async function isAdmin() {
+  const { data, error } = await supabase.rpc('is_admin');
+  return !error && data === true;
+}
+
+export type VenueEdit = {
+  name?: string; address?: string; town?: string; website?: string; instagram_handle?: string;
+  status?: 'active' | 'closed';
+  hours?: Record<string, [string, string][]> | null;   // null = clear, back to website/Instagram
+  fit?: Record<string, string>;                         // 'unknown' clears Crackem's answer
+};
+
+/** Saves staff edits; they stick through the nightly load. Returns the updated venue. */
+export async function adminUpdateVenue(id: string, edit: VenueEdit) {
+  return unwrap(await supabase.rpc('admin_update_venue', { p_venue: id, p_edit: edit })) as Venue;
 }

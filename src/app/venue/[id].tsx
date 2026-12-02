@@ -1,11 +1,11 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
-import { ASKABLE, checkIn, cityProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { ASKABLE, checkIn, isAdmin, cityProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
@@ -25,6 +25,7 @@ const HOURS_LINE = {
   website: 'Hours from their website',
   instagram: 'Hours from their Instagram bio',
   brewery: 'Hours set by the brewery',
+  crackem: 'Hours confirmed by Crackem',
 } as const;
 
 function localDate(d = new Date()) {
@@ -42,7 +43,9 @@ export default function VenueScreen() {
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mine, setMine] = useState<string[]>([]);
-  useEffect(() => {
+  const [admin, setAdmin] = useState(false);
+  // On focus, so the page shows staff edits after Edit listing.
+  useFocusEffect(useCallback(() => {
     setLoadError(null);
     getVenue(id).then((v) => {
       setVenue(v);
@@ -51,7 +54,8 @@ export default function VenueScreen() {
     venueEvents(id, localDate()).then(setEvents).catch(() => {});
     venueStatus(id).then(setStatus).catch(() => {});
     if (session) myCheckins(id).then(setMine).catch(() => {});
-  }, [id, session]);
+    if (session) isAdmin().then(setAdmin);
+  }, [id, session]));
 
   async function onCheckIn() {
     if (!session) {
@@ -165,6 +169,7 @@ export default function VenueScreen() {
         : <Button label={busy ? 'Checking in…' : 'I’m here: check in'} onPress={onCheckIn} disabled={busy} />}
       <Button kind="quiet" label="Suggest an update"
         onPress={() => router.push({ pathname: '/suggest/[id]', params: { id, name: venue.name, hasHours: venue.hours ? '1' : '' } })} />
+      {admin && <Button kind="quiet" label="Edit listing" onPress={() => router.push({ pathname: '/edit/[id]', params: { id } })} />}
     </Screen>
   );
 }
