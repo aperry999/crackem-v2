@@ -97,12 +97,13 @@ export function VenueLogo({ id, name, size = 44 }: { id: string; name: string; s
   );
 }
 
+/** Only breweries that run their own page get a badge. Listed/Connected stay in the data
+ *  (how we collect their events) but aren't shown: they mean nothing to a customer. */
 export function TierBadge({ tier }: { tier: Tier }) {
-  const bg = { listed: '#f1ead9', connected: '#f0b85e', verified: '#8fbf5a' }[tier];
-  const ink = tier === 'listed' ? '#6b6256' : '#1f1a14';
+  if (tier !== 'verified') return null;
   return (
-    <View style={[styles.badge, { backgroundColor: bg }, tier === 'listed' && { borderWidth: 1, borderColor: '#d6cbb4' }]}>
-      <ThemedText style={[styles.badgeText, { color: ink }]}>{TIER_LABEL[tier]}</ThemedText>
+    <View style={[styles.badge, { backgroundColor: '#8fbf5a' }]}>
+      <ThemedText style={[styles.badgeText, { color: '#1f1a14' }]}>{TIER_LABEL[tier]}</ThemedText>
     </View>
   );
 }

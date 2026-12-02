@@ -37,6 +37,8 @@ export type Venue = {
   hours: unknown;
   hours_source: 'website' | 'instagram' | 'brewery' | null;
   group_fit: GroupFit;
+  address?: string | null;
+  google_place_id?: string | null;
   menu_url?: string | null;   // food menu on the brewery's website
   taps_url?: string | null;   // what's on tap
 };
@@ -223,4 +225,10 @@ export async function myCheckins(venueId: string) {
   const { data } = await supabase.from('checkins').select('confirmed_at')
     .eq('venue_id', venueId).eq('status', 'confirmed').order('confirmed_at', { ascending: false });
   return ((data ?? []) as { confirmed_at: string }[]).map((r) => r.confirmed_at);
+}
+
+/** How many different breweries you've checked into (confirmed), anywhere. */
+export async function breweriesSupported() {
+  const { data } = await supabase.from('checkins').select('venue_id').eq('status', 'confirmed');
+  return new Set(((data ?? []) as { venue_id: string }[]).map((r) => r.venue_id)).size;
 }

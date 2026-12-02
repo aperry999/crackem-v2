@@ -1,13 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
 import { ASKABLE, checkIn, cityProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { checkedInLabel, OpenDot } from '@/components/places-home';
-import { clock } from '@/lib/format';
+import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
 import { currentFix } from '@/lib/use-location';
 import { CHECKIN_FAIL } from '@/lib/checkin';
@@ -134,10 +134,13 @@ export default function VenueScreen() {
           {venue.menu_url && <LinkChip label="Food menu" url={venue.menu_url} />}
         </View>
       )}
-      <Card style={{ alignItems: 'flex-start' }}>
-        <TierBadge tier={venue.tier} />
-        <ThemedText type="small" style={{ flex: 1 }}>{TIER_LINE[venue.tier]}</ThemedText>
-      </Card>
+      <HoursAndAddress venue={venue} />
+      {venue.tier === 'verified' && (
+        <Card style={{ alignItems: 'flex-start' }}>
+          <TierBadge tier={venue.tier} />
+          <ThemedText type="small" style={{ flex: 1 }}>{TIER_LINE.verified}</ThemedText>
+        </Card>
+      )}
 
       <WhatsHere venue={venue} food={tonight.find((e) => e.category?.startsWith('food_truck') && (!e.ends_at || new Date(e.ends_at) > new Date())) ?? null} />
 
@@ -211,5 +214,45 @@ function LinkChip({ label, url }: { label: string; url: string }) {
       })}>
       <ThemedText type="smallBold" themeColor="amberInk">{label} ›</ThemedText>
     </Pressable>
+  );
+}
+
+const TODAY_KEY = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/** Directions in the phone's maps app: Apple Maps on iOS, Google Maps elsewhere. */
+function openDirections(venue: Venue) {
+  const dest = [venue.name, venue.address].filter(Boolean).join(', ');
+  const q = encodeURIComponent(dest);
+  const url = Platform.OS === 'ios'
+    ? `https://maps.apple.com/?daddr=${q}&dirflg=d`
+    : `https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=driving`
+      + (venue.google_place_id ? `&destination_place_id=${encodeURIComponent(venue.google_place_id)}` : '');
+  Linking.openURL(url).catch(() => Alert.alert('Couldn’t open maps', dest));
+}
+
+function HoursAndAddress({ venue }: { venue: Venue }) {
+  const week = weekHours(venue.hours);
+  const today = TODAY_KEY[new Date().getDay()];
+  return (
+    <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+      {venue.address ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <ThemedText style={{ flex: 1 }}>{venue.address}</ThemedText>
+          <Button label="Directions" onPress={() => openDirections(venue)} />
+        </View>
+      ) : (
+        <ThemedText themeColor="textSecondary">Address not confirmed yet.</ThemedText>
+      )}
+      <View style={{ gap: 2 }}>
+        <ThemedText type="smallBold">Hours</ThemedText>
+        {week ? week.map((d) => (
+          <View key={d.key} style={{ flexDirection: 'row', gap: 12, minHeight: 24, alignItems: 'center' }}>
+            <ThemedText type="small" style={{ width: 44, fontWeight: d.key === today ? 700 : 400 }}>{d.day}</ThemedText>
+            <ThemedText type="small" themeColor={d.text === 'Closed' ? 'textSecondary' : 'text'}
+              style={{ flex: 1, fontWeight: d.key === today ? 700 : 400 }}>{d.text}</ThemedText>
+          </View>
+        )) : <ThemedText type="small" themeColor="textSecondary">Not published. Check their website or Instagram.</ThemedText>}
+      </View>
+    </Card>
   );
 }
