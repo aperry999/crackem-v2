@@ -6,7 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Screen } from '@/components/ui';
 import { backOn, failAlert } from '@/components/incentive';
 import { redeemIncentive } from '@/lib/api';
-import { remindIncentiveBack } from '@/lib/reminders';
+import { cancelReminder, remindIncentiveBack } from '@/lib/reminders';
 import { currentFix } from '@/lib/use-location';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -23,7 +23,7 @@ export default function Redeem() {
   const theme = useTheme();
   const [now, setNow] = useState(new Date());
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ at: string; back: string } | null>(null);
+  const [done, setDone] = useState<{ at: string; back: string; checkedIn: boolean } | null>(null);
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
@@ -35,7 +35,9 @@ export default function Redeem() {
       const r = await redeemIncentive(Number(id), await currentFix(), true);
       if (!r.ok) return failAlert(r);
       const back = r.available_at ?? new Date().toISOString();
-      setDone({ at: r.redeemed_at ?? new Date().toISOString(), back });
+      // Redeeming checks them in on the spot (no 15-minute wait); drop any check-in timer reminder.
+      if (r.checkin?.pending_checkin) cancelReminder(r.checkin.pending_checkin).catch(() => {});
+      setDone({ at: r.redeemed_at ?? new Date().toISOString(), back, checkedIn: !!r.checkin?.ok });
       remindIncentiveBack(new Date(back), venue, venueId, title).catch(() => {});
     } catch (e) {
       Alert.alert('Couldn’t redeem', e instanceof Error ? e.message : String(e));
@@ -64,6 +66,7 @@ export default function Redeem() {
       </View>
       {done ? (
         <>
+          {done.checkedIn && <ThemedText themeColor="open" style={{ textAlign: 'center', fontWeight: 700 }}>✓ You’re checked in at {venue}</ThemedText>}
           <ThemedText style={{ textAlign: 'center' }}>Enjoy! It’s {backOn(done.back).toLowerCase()}, and we’ll let you know.</ThemedText>
           <Button label="Done" onPress={() => router.back()} />
         </>

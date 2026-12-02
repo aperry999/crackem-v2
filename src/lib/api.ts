@@ -338,7 +338,8 @@ export async function incentiveStatus(venueIds: string[]) {
 }
 
 export type RedeemResult =
-  | { ok: true; committed: boolean; redeemed_at?: string; available_at?: string }
+  | { ok: true; committed: boolean; redeemed_at?: string; available_at?: string;
+      checkin?: { ok: boolean; checkin_id: number; first_visit: boolean; visited: number; total: number; pending_checkin: number | null } | null }
   | { ok: false; reason: 'too_far' | 'mock_location' | 'not_yet' | 'gone' | 'off'; available_at?: string };
 
 /** commit false = check you're at the brewery and it's available; true = the bartender's tap. */

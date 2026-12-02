@@ -11,7 +11,7 @@ import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { AppState, Platform } from 'react-native';
 
-import { cancelReminder, notifyCheckedIn, type AutoCheckIn } from './reminders';
+import { cancelReminder, notifyCheckedIn, notifyIncentiveHere, type AutoCheckIn } from './reminders';
 import { supabase } from './supabase';
 
 export const ARRIVAL_TASK = 'crackem-arrivals';
@@ -88,7 +88,12 @@ if (Platform.OS !== 'web') {
             p_venue: region.identifier, p_lat: fix.coords.latitude, p_lon: fix.coords.longitude,
             p_at: at, p_mocked: Boolean(fix.mocked),
           });
-          if ((arrived as { ok?: boolean } | null)?.ok) await startDwell(region.identifier);
+          if ((arrived as { ok?: boolean } | null)?.ok) {
+            await startDwell(region.identifier);
+            // An incentive here that's theirs to use: tell them (once a day per brewery).
+            const { data: inc } = await supabase.rpc('arrival_incentive', { p_venue: region.identifier });
+            if (inc) await notifyIncentiveHere(region.identifier, inc as { title: string; venue_name: string });
+          }
         } else {
           // Android reports an exit for every circle we're outside of when they're registered.
           // Only a real departure (we saw them walk in) counts, or each re-registration would

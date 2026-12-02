@@ -73,7 +73,7 @@ export function IncentiveButton({ inc, venueName, signedIn }: { inc: Incentive; 
       <IncentivePill inc={inc} large />
       {inc.details ? <ThemedText type="small" themeColor="textSecondary">{inc.details}</ThemedText> : null}
       <ThemedText type="small" themeColor="textSecondary">
-        {inc.available_at ? `Use it once every ${inc.redeem_days} days.` : 'Tap to use it here. Once every ' + inc.redeem_days + ' days.'}
+        {inc.available_at ? `Use it once every ${inc.redeem_days} days.` : `Tap to use it here. It checks you in too. Once every ${inc.redeem_days} days.`}
       </ThemedText>
     </Pressable>
   );

@@ -4,6 +4,9 @@
 -- "Redeem now?", then shows a screen for the bartender, who taps Redeem. After that it's
 -- unavailable to you for the brewery's redemption days; the app reminds you when it's back.
 --
+-- Redeeming also checks you in, with no 15-minute wait (Aubrey, Dec 2), and arriving at a brewery
+-- whose incentive is yours to use sends a notification (the app asks arrival_incentive).
+--
 -- Behind the flag 'brewery_incentives' (off for everyone, on for Aubrey via flag_users) until
 -- Aubrey turns it on.
 
@@ -35,6 +38,9 @@ insert into flags (key, enabled, note) values
 on conflict (key) do nothing;
 insert into flag_users (key, user_id) select 'brewery_incentives', user_id from admins
 on conflict do nothing;
+
+alter table checkins drop constraint if exists checkins_method_check;
+alter table checkins add constraint checkins_method_check check (method in ('tap', 'auto', 'departure', 'incentive'));
 
 -- When you can use an incentive again: null = now.
 create or replace function incentive_available_at(p_incentive bigint, p_user uuid)
@@ -70,6 +76,10 @@ declare
   v venues;
   avail timestamptz;
   rid bigint;
+  here geography := st_setsrid(st_makepoint(p_lon, p_lat), 4326)::geography;
+  pend checkins;
+  cid bigint;
+  checkin jsonb;
 begin
   if uid is null then raise exception 'not signed in'; end if;
   if not flag_on('brewery_incentives') then return jsonb_build_object('ok', false, 'reason', 'off'); end if;
@@ -78,7 +88,7 @@ begin
   select * into v from venues where id = i.venue_id;
   if p_mocked then return jsonb_build_object('ok', false, 'reason', 'mock_location'); end if;
   if v.location is null or p_lat is null
-     or st_distance(v.location, st_setsrid(st_makepoint(p_lon, p_lat), 4326)::geography) > 150 then
+     or st_distance(v.location, here) > 150 then
     return jsonb_build_object('ok', false, 'reason', 'too_far');
   end if;
   -- One at a time per person and incentive, so a double tap can't redeem twice.
@@ -90,11 +100,38 @@ begin
   if not p_commit then return jsonb_build_object('ok', true, 'committed', false); end if;
   insert into incentive_redemptions (incentive_id, user_id, redeem_days) values (p_incentive, uid, i.redeem_days)
   returning id into rid;
+
+  -- Redeeming checks you in on the spot (no 15-minute wait), unless you already are.
+  if not exists (select 1 from checkins where user_id = uid and venue_id = i.venue_id and status = 'confirmed'
+                 and confirmed_at > now() - interval '4 hours') then
+    select * into pend from checkins where user_id = uid and venue_id = i.venue_id and status = 'pending'
+       and created_at > now() - interval '3 hours' order by created_at desc limit 1;
+    if found then
+      cid := pend.id;
+      update checkins set status = 'confirmed', confirmed_at = now(), method = 'incentive', location = here where id = cid;
+    else
+      insert into checkins (user_id, venue_id, location, status, dwell_from, confirmed_at, method)
+      values (uid, i.venue_id, here, 'confirmed', now(), now(), 'incentive')
+      returning id into cid;
+    end if;
+    checkin := finish_check_in(cid) || jsonb_build_object('pending_checkin', pend.id);
+  end if;
+
   return jsonb_build_object('ok', true, 'committed', true, 'redemption_id', rid, 'redeemed_at', now(),
-                            'available_at', now() + make_interval(days => i.redeem_days));
+                            'available_at', now() + make_interval(days => i.redeem_days), 'checkin', checkin);
 end;
 $$;
 grant execute on function redeem_incentive(bigint, float8, float8, boolean, boolean) to authenticated;
+
+-- Just arrived (geofence): the incentive here if it's yours to use now, so the app can say so.
+create or replace function arrival_incentive(p_venue text)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('incentive_id', s.incentive_id, 'title', s.title, 'venue_name', v.name)
+    from incentive_status(array[p_venue]) s join venues v on v.id = s.venue_id
+   where s.available_at is null and auth.uid() is not null;
+$$;
+grant execute on function arrival_incentive(text) to authenticated;
 
 -- Staff set a brewery's incentive from Edit listing (until breweries can log in and set their own).
 -- p_title null or '' removes it (redemption history is kept while the row exists; removing it
