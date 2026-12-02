@@ -12,4 +12,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: variant === 'production' ? config.scheme : `crackem-${variant}`,
   ios: { ...config.ios, bundleIdentifier: `${config.ios?.bundleIdentifier}${suffix}` },
   android: { ...config.android, package: `${config.android?.package}${suffix}` },
+  // Nearby map: Apple Maps on iOS (no key). Android draws Google's map and needs a Maps SDK
+  // for Android key (EAS env GOOGLE_MAPS_ANDROID_KEY); only tiles are shown, nothing stored.
+  plugins: [
+    ...(config.plugins ?? []),
+    ['react-native-maps', { androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_ANDROID_KEY ?? '' }],
+  ],
 });

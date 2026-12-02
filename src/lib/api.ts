@@ -270,3 +270,13 @@ export async function addVenue(v: { name: string; lat: number; lon: number; addr
     p_website: v.website ?? null, p_osm: v.osm ?? null,
   })) as AddVenueResult;
 }
+
+export type MapVenue = {
+  venue_id: string; name: string; town: string | null; lat: number; lon: number;
+  miles: number; open_now: boolean | null; closes_at: string | null;
+};
+
+/** Every brewery within radiusMi of a point (the map's center), nearest first, at most 300. */
+export async function mapVenues(lat: number, lon: number, radiusMi: number) {
+  return unwrap(await supabase.rpc('map_venues', { p_lat: lat, p_lon: lon, p_radius_mi: radiusMi })) as MapVenue[];
+}

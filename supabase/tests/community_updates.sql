@@ -48,3 +48,5 @@ select add_venue('Brew 3', 28.7, -81.1)->>'ok', add_venue('Brew 4', 28.8, -81.0)
 \echo 7 find_venues also finds hidden city-guide breweries, ignoring spaces
 insert into venues (id, market_id, name, status, location) values ('ov-sun','orlando','Suncreek Brewery','city_guide', st_setsrid(st_makepoint(-81.77,28.55),4326)::geography);
 select id, hidden, round(lat::numeric,2) as lat from find_venues('sun creek', 28.55, -81.5);
+\echo 8 map_venues: pins with open status, nearest first
+select venue_id, round(lat::numeric,2), open_now is not null as has_status from map_venues(28.55, -81.37, 30) limit 3;
