@@ -252,7 +252,8 @@ export async function suggestUpdate(venueId: string, kind: SuggestKind, value?: 
   })) as { ok: boolean; outcome?: 'applied' | 'hidden' | 'digest'; reason?: string };
 }
 
-export type FoundVenue = { id: string; name: string; town: string | null; address: string | null; miles: number | null };
+/** hidden = we have it but keep it off the list (inside a city guide); adding it shows it. */
+export type FoundVenue = { id: string; name: string; town: string | null; address: string | null; miles: number | null; lat: number | null; lon: number | null; hidden: boolean };
 
 /** Breweries already on Crackem whose name matches, nearest first. */
 export async function findVenues(q: string, near?: { lat: number; lon: number } | null) {
