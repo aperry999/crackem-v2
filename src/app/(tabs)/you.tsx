@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { deleteMyAccount, sendCode, verifyCode } from '@/lib/api';
+import { breweriesSupported, deleteMyAccount, sendCode, verifyCode } from '@/lib/api';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { supabase } from '@/lib/supabase';
@@ -68,8 +69,16 @@ function SignIn() {
 }
 
 function Account({ email }: { email: string }) {
+  const [supported, setSupported] = useState<number | null>(null);
+  // Refresh whenever the tab comes back into view (after a check-in elsewhere).
+  useFocusEffect(useCallback(() => { breweriesSupported().then(setSupported).catch(() => {}); }, []));
   return (
     <View style={{ gap: 12 }}>
+      <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+        <ThemedText type="code" themeColor="amberInk" style={{ fontSize: 40, lineHeight: 48 }}>{supported ?? '–'}</ThemedText>
+        <ThemedText style={{ fontWeight: 700 }}>{supported === 1 ? 'brewery supported' : 'breweries supported'}</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">Each brewery you check into counts once.</ThemedText>
+      </Card>
       <ThemedText>{email}</ThemedText>
       <Button kind="quiet" label="Sign out" onPress={() => supabase.auth.signOut()} />
       <Button kind="quiet" label="Delete my account" onPress={() =>
