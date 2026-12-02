@@ -1,16 +1,19 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
-import { ASKABLE, checkIn, cityProgress, getVenue, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { ASKABLE, checkIn, cityProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
 import { currentFix } from '@/lib/use-location';
 import { CHECKIN_FAIL } from '@/lib/checkin';
 import { remindAt } from '@/lib/reminders';
 import { useSession } from '@/lib/use-session';
+import { useTheme } from '@/hooks/use-theme';
 
 const TIER_LINE = {
   listed: 'Events come from their public posts, checked every night.',
@@ -38,6 +41,7 @@ export default function VenueScreen() {
   const [status, setStatus] = useState<{ open_now: boolean | null; closes_at: string | null } | null>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [mine, setMine] = useState<string[]>([]);
   useEffect(() => {
     setLoadError(null);
     getVenue(id).then((v) => {
@@ -46,6 +50,7 @@ export default function VenueScreen() {
     }).catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
     venueEvents(id, localDate()).then(setEvents).catch(() => {});
     venueStatus(id).then(setStatus).catch(() => {});
+    if (session) myCheckins(id).then(setMine).catch(() => {});
   }, [id, session]);
 
   async function onCheckIn() {
@@ -96,6 +101,8 @@ export default function VenueScreen() {
     );
   }
   const today = localDate();
+  // One check-in per brewery every 4 hours (server rule), so the button rests until then.
+  const checkedInRecently = mine.length > 0 && Date.now() - new Date(mine[0]).getTime() < 4 * 3600e3;
   const tonight = events.filter((e) => e.event_date === today);
   const week = events.filter((e) => e.event_date !== today);
 
@@ -108,11 +115,25 @@ export default function VenueScreen() {
         <VenueLogo id={venue.id} name={venue.name} size={72} />
         {venue.town && <Eyebrow>{venue.town.toUpperCase()}</Eyebrow>}
         <Title>{venue.name}</Title>
-        <ThemedText type="small" themeColor={status?.open_now ? 'hop' : 'textSecondary'}>
-          {status?.open_now === true ? `Open till ${clock(status.closes_at)} · ` : status?.open_now === false ? 'Closed now · ' : ''}
-          {venue.hours_source ? HOURS_LINE[venue.hours_source] : 'Hours not published'}
-        </ThemedText>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <OpenDot open={status?.open_now} />
+          <ThemedText type="small" themeColor={status?.open_now ? 'open' : status?.open_now === false ? 'closed' : 'textSecondary'} style={{ flex: 1 }}>
+            {status?.open_now === true ? `Open till ${clock(status.closes_at)} · ` : status?.open_now === false ? 'Closed now · ' : ''}
+            {venue.hours_source ? HOURS_LINE[venue.hours_source] : 'Hours not published'}
+          </ThemedText>
+        </View>
+        {mine.length > 0 && (
+          <ThemedText type="small" themeColor="open" style={{ fontWeight: 600 }}>
+            ✓ {checkedInLabel(mine[0])}{mine.length > 1 ? ` · ${mine.length} visits` : ''}
+          </ThemedText>
+        )}
       </View>
+      {(venue.menu_url || venue.taps_url) && (
+        <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+          {venue.taps_url && <LinkChip label="What’s on tap" url={venue.taps_url} />}
+          {venue.menu_url && <LinkChip label="Food menu" url={venue.menu_url} />}
+        </View>
+      )}
       <Card style={{ alignItems: 'flex-start' }}>
         <TierBadge tier={venue.tier} />
         <ThemedText type="small" style={{ flex: 1 }}>{TIER_LINE[venue.tier]}</ThemedText>
@@ -121,8 +142,8 @@ export default function VenueScreen() {
       <WhatsHere venue={venue} food={tonight.find((e) => e.category?.startsWith('food_truck') && (!e.ends_at || new Date(e.ends_at) > new Date())) ?? null} />
 
       <View style={{ gap: 8 }}>
-        <Heading>Tonight</Heading>
-        {tonight.length === 0 && <ThemedText themeColor="textSecondary">Nothing posted for tonight.</ThemedText>}
+        <Heading>Today</Heading>
+        {tonight.length === 0 && <ThemedText themeColor="textSecondary">Nothing posted for today.</ThemedText>}
         {tonight.map((e) => <EventLine key={e.id} e={e} />)}
       </View>
       {week.length > 0 && (
@@ -136,7 +157,9 @@ export default function VenueScreen() {
           <ThemedText type="small">You’ve been to {progress.visited} of {progress.total} breweries in this city.</ThemedText>
         </Card>
       )}
-      <Button label={busy ? 'Checking in…' : 'I’m here: check in'} onPress={onCheckIn} disabled={busy} />
+      {checkedInRecently
+        ? <Button label="Checked in ✓" onPress={() => {}} disabled />
+        : <Button label={busy ? 'Checking in…' : 'I’m here: check in'} onPress={onCheckIn} disabled={busy} />}
     </Screen>
   );
 }
@@ -173,5 +196,20 @@ function WhatsHere({ venue, food }: { venue: Venue; food: FoodTonight }) {
         </View>
       ))}
     </View>
+  );
+}
+
+function LinkChip({ label, url }: { label: string; url: string }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => WebBrowser.openBrowserAsync(url).catch(() => {})}
+      style={({ pressed }) => ({
+        minHeight: 44, paddingHorizontal: 16, borderRadius: 22, justifyContent: 'center',
+        backgroundColor: theme.backgroundSelected, opacity: pressed ? 0.7 : 1,
+      })}>
+      <ThemedText type="smallBold" themeColor="amberInk">{label} ›</ThemedText>
+    </Pressable>
   );
 }

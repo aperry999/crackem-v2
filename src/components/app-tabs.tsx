@@ -13,7 +13,7 @@ export default function AppTabs() {
       indicatorColor={colors.backgroundSelected}
       labelStyle={{ selected: { color: colors.text } }}>
       <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Label>Tonight</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="moon.stars" md="nightlight" selectedColor={colors.amber} />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="nearby">

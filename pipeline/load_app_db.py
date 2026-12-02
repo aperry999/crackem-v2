@@ -9,6 +9,8 @@ Runs after builddata.py in the nightly run. Reads:
   <event-finder>/daily/venue-coords.csv     optional overrides: venue_id,lat,lon,overture_id,source,address
   <event-finder>/daily/venue-hours.json     optional: hours each brewery posts on its website or
                                             Instagram bio (written nightly by venue_hours.py)
+  <event-finder>/daily/venue-links.json     optional: food menu / tap list links from the
+                                            brewery's website (written by venue_links.py)
   <event-finder>/group_fit/results/all.json optional: group-fit attributes (kids, dogs, food, drinks)
 
 Writes with the secret key, sb_secret_... (SUPABASE_URL, SUPABASE_SERVICE_KEY env vars):
@@ -26,6 +28,7 @@ import hashlib
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -104,6 +107,8 @@ def build(ef):
     coords.update({r["venue_id"]: r for r in read_csv(os.path.join(d, "venue-coords.csv"))})
     hours_path = os.path.join(d, "venue-hours.json")
     hours = json.load(open(hours_path)) if os.path.exists(hours_path) else {}
+    links_path = os.path.join(d, "venue-links.json")
+    links = json.load(open(links_path)) if os.path.exists(links_path) else {}
     site = json.load(open(os.path.join(ef, "site_data.json")))
     # Connected = we read the brewery's own website feed every night (daily/website-feeds.csv).
     feeds = {r["venue_id"] for r in read_csv(os.path.join(d, "website-feeds.csv")) if r.get("venue_id")}
@@ -134,6 +139,8 @@ def build(ef):
             "google_place_id": r.get("google_place_id") or None,
             "overture_id": (c or {}).get("overture_id") or r.get("overture_id") or None,
             "location": point(c["lat"], c["lon"]) if c else None,
+            "menu_url": (links.get(r["venue_id"]) or {}).get("menu"),
+            "taps_url": (links.get(r["venue_id"]) or {}).get("taps"),
         }
         gf = group_fit.get((r.get("instagram_handle") or "").lower().lstrip("@"))
         row["group_fit"], row["group_fit_at"] = gf if gf else ({}, None)
@@ -210,6 +217,12 @@ def main():
         return 2
     db = Rest(url, key)
     db.upsert("markets", markets)
+    # Menu / tap-list columns arrive with migration 20261202010000; until it's run, leave them out.
+    try:
+        db.call("GET", "/venues?select=menu_url,taps_url&limit=1")
+    except urllib.error.HTTPError:
+        print("  venues.menu_url/taps_url missing (migration not run yet): links not loaded")
+        venues = [{k: x for k, x in v.items() if k not in ("menu_url", "taps_url")} for v in venues]
     # Hours a brewery set itself (hours_source='brewery') are never overwritten by website hours.
     # PostgREST bulk upserts need the same keys on every row, so the two groups go separately.
     branded = {v["id"] for v in db.call("GET", "/venues?select=id&hours_source=eq.brewery") or []}

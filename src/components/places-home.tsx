@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Card, Heading, TierBadge, VenueLogo } from '@/components/ui';
+import { Card, TierBadge, VenueLogo } from '@/components/ui';
 import { homePlaces, type HomePlace } from '@/lib/api';
 import { clock, isOnNow, miles } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels } from '@/lib/group-fit';
@@ -10,7 +10,7 @@ import { usePrefs } from '@/lib/prefs';
 import type { Coords } from '@/lib/use-location';
 import { useTheme } from '@/hooks/use-theme';
 
-/** Location-based home (the default): open breweries near you, each with what's on tonight. */
+/** Location-based home (everyone's default): breweries near you, closest first, open or not. */
 export function PlacesHome({ coords, reload }: { coords: Coords; reload: number }) {
   const theme = useTheme();
   const prefs = usePrefs();
@@ -26,7 +26,7 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
 
   if (error) return <ThemedText themeColor="warn">{error}</ThemedText>;
   if (!places) return <ActivityIndicator color={theme.amber} />;
-  if (places.length === 0) return <ThemedText themeColor="textSecondary">Nothing open near you right now.</ThemedText>;
+  if (places.length === 0) return <ThemedText themeColor="textSecondary">No breweries near you yet.</ThemedText>;
 
   const group = [prefs.with_kids && 'kids', prefs.with_dog && 'a dog'].filter(Boolean).join(' and ');
   const now = new Date();
@@ -43,16 +43,13 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
             minHeight: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center',
             backgroundColor: foodOnly ? theme.amber : theme.backgroundSelected,
           }}>
-          <ThemedText type="smallBold">Food tonight</ThemedText>
+          <ThemedText type="smallBold">Food today</ThemedText>
         </Pressable>
       </View>
       {group ? <ThemedText type="small" themeColor="textSecondary">Showing places that work with {group}. Change this on the You tab.</ThemedText> : null}
-      {shown.length === 0 && <ThemedText themeColor="textSecondary">No food posted nearby yet tonight.</ThemedText>}
+      {shown.length === 0 && <ThemedText themeColor="textSecondary">No food posted nearby yet today.</ThemedText>}
       {shown.map(({ p, food }, i) => (
-        <View key={p.venue_id} style={{ gap: 10 }}>
-          {p.opens_at && !shown[i - 1]?.p.opens_at && <Heading>Opening later</Heading>}
-          <PlaceCard p={p} food={food} now={now} alt={i % 2 === 1} />
-        </View>
+        <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} />
       ))}
     </View>
   );
@@ -65,19 +62,26 @@ function PlaceCard({ p, food, now, alt }: { p: HomePlace; food: ReturnType<typeo
   const drinks = drinkBadges(p.group_fit);
   const labels = groupLabels(p.group_fit, now);
   const closingSoon = p.closes_at && new Date(p.closes_at).getTime() - now.getTime() < 45 * 60e3;
-  const hours = p.open_now ? `Open till ${clock(p.closes_at)}` : p.opens_at ? `Opens ${clock(p.opens_at)}` : 'Hours unconfirmed';
+  const hours = p.open_now ? `Open till ${clock(p.closes_at)}`
+    : p.open_now === false ? (p.opens_at ? `Closed · opens ${clock(p.opens_at)}` : 'Closed')
+    : 'Hours unconfirmed';
+  const visited = checkedInLabel(p.last_checkin, now);
   const eventOn = p.event_starts_at ? isOnNow({ starts_at: p.event_starts_at, ends_at: null }, now) || p.event_on_now : false;
 
   return (
     <Card href={`/venue/${p.venue_id}`} alt={alt} style={{ flexDirection: 'column', gap: 6 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <VenueLogo id={p.venue_id} name={p.name} />
-        <ThemedText style={{ fontWeight: 700, flex: 1 }}>{p.name}</ThemedText>
+        <View style={{ flex: 1, gap: 2 }}>
+          <ThemedText style={{ fontWeight: 700 }}>{p.name}</ThemedText>
+          {visited && <ThemedText type="small" themeColor="open" style={{ fontWeight: 600 }}>✓ {visited}</ThemedText>}
+        </View>
         <ThemedText type="small" themeColor="textSecondary">{miles(p.miles)}</ThemedText>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <ThemedText type="small" themeColor={p.open_now ? (closingSoon ? 'warn' : 'hop') : 'textSecondary'}>
-          {closingSoon ? `Closes ${clock(p.closes_at)}` : hours}
+        <OpenDot open={p.open_now} />
+        <ThemedText type="small" themeColor={p.open_now ? (closingSoon ? 'warn' : 'open') : p.open_now === false ? 'closed' : 'textSecondary'}>
+          {p.open_now && closingSoon ? `Closes ${clock(p.closes_at)}` : hours}
         </ThemedText>
         <TierBadge tier={p.tier} />
       </View>
@@ -86,7 +90,7 @@ function PlaceCard({ p, food, now, alt }: { p: HomePlace; food: ReturnType<typeo
       </ThemedText>
       {p.event_title && (
         <ThemedText type="small" themeColor="amberInk">
-          {eventOn ? 'On now: ' : p.event_starts_at ? `${clock(p.event_starts_at)}: ` : 'Tonight: '}{p.event_title}
+          {eventOn ? 'On now: ' : p.event_starts_at ? `${clock(p.event_starts_at)}: ` : 'Today: '}{p.event_title}
         </ThemedText>
       )}
       {drinks.length > 0 && <ThemedText type="small" themeColor="textSecondary">{drinks.join(' · ')}</ThemedText>}
@@ -97,4 +101,19 @@ function PlaceCard({ p, food, now, alt }: { p: HomePlace; food: ReturnType<typeo
       )}
     </Card>
   );
+}
+
+/** Green = open, red = closed, grey = hours unknown. */
+export function OpenDot({ open }: { open: boolean | null | undefined }) {
+  const theme = useTheme();
+  const color = open ? theme.open : open === false ? theme.closed : theme.line;
+  return <View accessible={false} style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color }} />;
+}
+
+/** "Checked in today" / "Checked in Nov 28", or null if never. */
+export function checkedInLabel(at: string | null | undefined, now = new Date()) {
+  if (!at) return null;
+  const d = new Date(at);
+  if (d.toDateString() === now.toDateString()) return 'Checked in today';
+  return `Checked in ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 }

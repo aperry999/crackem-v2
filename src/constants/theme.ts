@@ -20,6 +20,8 @@ export const Colors = {
     amberInk: '#8a5208',
     hop: '#4f7a2a',
     warn: '#b4471f',
+    open: '#2e8b3d',
+    closed: '#c62828',
   },
   dark: {
     text: '#f2ebdf',
@@ -32,6 +34,8 @@ export const Colors = {
     amberInk: '#f0b85e',
     hop: '#8fbf5a',
     warn: '#ef7a52',
+    open: '#5cc96b',
+    closed: '#ef5350',
   },
 } as const;
 

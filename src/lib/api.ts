@@ -37,6 +37,8 @@ export type Venue = {
   hours: unknown;
   hours_source: 'website' | 'instagram' | 'brewery' | null;
   group_fit: GroupFit;
+  menu_url?: string | null;   // food menu on the brewery's website
+  taps_url?: string | null;   // what's on tap
 };
 
 export type VenueEvent = {
@@ -78,7 +80,7 @@ export async function getVenue(id: string) {
   return unwrap(
     await supabase
       .from('venues')
-      .select('id, market_id, name, tier, town, website, instagram_handle, hours, hours_source, group_fit')
+      .select('*')
       .eq('id', id)
       .single(),
   ) as Venue;
@@ -161,6 +163,7 @@ export type HomePlace = {
   open_now: boolean | null;       // null = hours unknown
   closes_at: string | null;
   opens_at: string | null;        // closed now but opens later today
+  last_checkin?: string | null;   // your latest confirmed check-in here
   hours_source: 'website' | 'instagram' | 'brewery' | null;
   fits: boolean | null;           // null = unconfirmed for the saved group
   group_fit: GroupFit;
@@ -214,3 +217,10 @@ export const ASKABLE = [
   ['covered_outdoor', 'Is there covered outdoor seating?'],
   ['indoor_ac', 'Is it air-conditioned inside?'],
 ] as const;
+
+/** Your confirmed check-ins at a venue, newest first (RLS: own rows only). */
+export async function myCheckins(venueId: string) {
+  const { data } = await supabase.from('checkins').select('confirmed_at')
+    .eq('venue_id', venueId).eq('status', 'confirmed').order('confirmed_at', { ascending: false });
+  return ((data ?? []) as { confirmed_at: string }[]).map((r) => r.confirmed_at);
+}
