@@ -75,7 +75,7 @@ export default function CheckingIn() {
         )}
       </Card>
       <Button label="Confirm check-in" disabled={busy || (ready !== null && left > 0)} onPress={confirm} />
-      <Button kind="quiet" label="Back to tonight" onPress={() => router.dismissTo('/')} />
+      <Button kind="quiet" label="Back to today" onPress={() => router.dismissTo('/')} />
     </Screen>
   );
 }

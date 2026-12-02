@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Alert, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Segmented } from '@/components/segmented';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { deleteMyAccount, sendCode, verifyCode } from '@/lib/api';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
@@ -88,13 +87,6 @@ function Settings() {
   const row = { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, minHeight: 44 };
   return (
     <View style={{ gap: 12 }}>
-      <Heading>Home shows</Heading>
-      <Segmented
-        label="Home shows"
-        value={prefs.home_view}
-        onChange={(v) => setPrefs({ home_view: v })}
-        options={[{ value: 'places', label: 'Breweries near me' }, { value: 'events', label: 'Tonight’s events' }]}
-      />
       <Heading>Usually with</Heading>
       <Card style={{ flexDirection: 'column', gap: 4 }}>
         <View style={row}>

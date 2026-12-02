@@ -40,7 +40,7 @@ export function EventsHome({ coords, reload }: { coords: Coords; reload: number 
   return (
     <>
       {on.length > 0 && <Section title="On now" items={on} />}
-      {later.length > 0 && <Section title="Later tonight" items={later} />}
+      {later.length > 0 && <Section title="Later today" items={later} />}
       {allNight.length > 0 && <Section title="All night" items={allNight} />}
       {events.length < THIN_FEED && (
         <View style={{ gap: 10 }}>

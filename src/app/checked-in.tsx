@@ -43,7 +43,7 @@ export default function CheckedIn() {
         </View>
       )}
       <OneQuestion venueId={p.venueId} checkinId={Number(p.checkin)} ask={p.ask} />
-      <Button label="Back to tonight" kind="quiet" onPress={() => router.dismissTo('/')} />
+      <Button label="Back to today" kind="quiet" onPress={() => router.dismissTo('/')} />
     </Screen>
   );
 }

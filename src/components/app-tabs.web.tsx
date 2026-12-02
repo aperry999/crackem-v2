@@ -12,7 +12,7 @@ export default function AppTabs() {
       <TabList asChild>
         <ThemedView type="backgroundElement" style={styles.bar}>
           <TabTrigger name="index" href="/" asChild>
-            <TabButton>Tonight</TabButton>
+            <TabButton>Today</TabButton>
           </TabTrigger>
           <TabTrigger name="nearby" href="/nearby" asChild>
             <TabButton>Nearby</TabButton>
