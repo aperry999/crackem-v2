@@ -41,6 +41,8 @@ export type Venue = {
   google_place_id?: string | null;
   menu_url?: string | null;   // food menu on the brewery's website
   taps_url?: string | null;   // what's on tap
+  hours_confirmed_at?: string | null;   // a visitor said the hours are right
+  hours_disputed_at?: string | null;    // a visitor said they're wrong (cleared by a later confirm)
 };
 
 export type VenueEvent = {
@@ -237,4 +239,33 @@ export async function breweriesSupported() {
 export async function myCity(lat: number, lon: number) {
   const rows = unwrap(await supabase.rpc('my_city', { p_lat: lat, p_lon: lon })) as { id: string; name: string }[];
   return rows[0] ?? null;
+}
+
+// Community updates ----------------------------------------------------------------------
+
+export type SuggestKind = 'closed' | 'hours_wrong' | 'hours_right' | 'dogs' | 'kids' | 'location_wrong' | 'other';
+
+/** outcome: applied (shown now), hidden (closed: off the list), digest (Crackem reviews it). */
+export async function suggestUpdate(venueId: string, kind: SuggestKind, value?: string | null, note?: string | null) {
+  return unwrap(await supabase.rpc('suggest_update', {
+    p_venue: venueId, p_kind: kind, p_value: value ?? null, p_note: note ?? null,
+  })) as { ok: boolean; outcome?: 'applied' | 'hidden' | 'digest'; reason?: string };
+}
+
+export type FoundVenue = { id: string; name: string; town: string | null; address: string | null; miles: number | null };
+
+/** Breweries already on Crackem whose name matches, nearest first. */
+export async function findVenues(q: string, near?: { lat: number; lon: number } | null) {
+  return unwrap(await supabase.rpc('find_venues', { p_q: q, p_lat: near?.lat ?? null, p_lon: near?.lon ?? null })) as FoundVenue[];
+}
+
+export type AddVenueResult =
+  | { ok: true; venue_id: string; existing: boolean; name: string }
+  | { ok: false; reason: 'too_many' | 'outside_area' };
+
+export async function addVenue(v: { name: string; lat: number; lon: number; address?: string | null; town?: string | null; website?: string | null; osm?: string | null }) {
+  return unwrap(await supabase.rpc('add_venue', {
+    p_name: v.name, p_lat: v.lat, p_lon: v.lon, p_address: v.address ?? null, p_town: v.town ?? null,
+    p_website: v.website ?? null, p_osm: v.osm ?? null,
+  })) as AddVenueResult;
 }

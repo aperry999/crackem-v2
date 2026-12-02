@@ -21,6 +21,8 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="venue/[id]" />
+        <Stack.Screen name="suggest/[id]" />
+        <Stack.Screen name="add-venue" />
         <Stack.Screen name="checking-in" options={{ presentation: 'modal' }} />
         <Stack.Screen name="checked-in" options={{ presentation: 'modal' }} />
       </Stack>
