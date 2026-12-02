@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { Alert, Pressable, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { redeemIncentive, type Incentive } from '@/lib/api';
+import { plusStale, plusStatus, redeemIncentive, refreshPlus, type Incentive } from '@/lib/api';
 import { currentFix } from '@/lib/use-location';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -36,6 +36,7 @@ const FAIL = {
   gone: ['Not available', 'This brewery isn’t offering it anymore.'],
   off: ['Not available', 'Incentives aren’t switched on yet.'],
   not_yet: ['Already used', 'You’ve used this one recently.'],
+  not_plus: ['Crackem Plus', 'Incentives are for Crackem Plus members.'],
 } as const;
 
 export function failAlert(r: { reason: keyof typeof FAIL; available_at?: string }) {
@@ -52,9 +53,15 @@ export function IncentiveButton({ inc, venueName, signedIn }: { inc: Incentive; 
     if (!signedIn) return router.push('/you');
     if (inc.available_at) return Alert.alert('Already used', `You can use it again ${backOn(inc.available_at).replace('Back ', 'on ')}.`);
     try {
+      // Plus is checked with Stripe at most once a day (or when the paid-through date passes).
+      const p = await plusStatus();
+      if (!p.plus || plusStale(p)) {
+        const fresh = await refreshPlus();
+        if (!fresh.plus) return askToJoin();
+      }
       const fix = await currentFix();
       const r = await redeemIncentive(inc.incentive_id, fix, false);
-      if (!r.ok) return failAlert(r);
+      if (!r.ok) return r.reason === 'not_plus' ? askToJoin() : failAlert(r);
       Alert.alert('Redeem now?', `${inc.title} at ${venueName}. Only say yes when you’re ready to show your bartender.`, [
         { text: 'No', style: 'cancel' },
         {
@@ -77,4 +84,11 @@ export function IncentiveButton({ inc, venueName, signedIn }: { inc: Incentive; 
       </ThemedText>
     </Pressable>
   );
+}
+
+function askToJoin() {
+  Alert.alert('Crackem Plus', 'Brewery incentives are for Crackem Plus members.', [
+    { text: 'Not now', style: 'cancel' },
+    { text: 'See Plus', onPress: () => router.push('/plus') },
+  ]);
 }

@@ -1,10 +1,10 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { breweriesSupported, deleteMyAccount, sendCode, verifyCode } from '@/lib/api';
+import { breweriesSupported, deleteMyAccount, flagOn, sendCode, verifyCode } from '@/lib/api';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { supabase } from '@/lib/supabase';
@@ -71,7 +71,12 @@ function SignIn() {
 function Account({ email }: { email: string }) {
   const [supported, setSupported] = useState<number | null>(null);
   // Refresh whenever the tab comes back into view (after a check-in elsewhere).
-  useFocusEffect(useCallback(() => { breweriesSupported().then(setSupported).catch(() => {}); }, []));
+  // Plus only shows while brewery incentives are switched on (it's what Plus unlocks).
+  const [plusOn, setPlusOn] = useState(false);
+  useFocusEffect(useCallback(() => {
+    breweriesSupported().then(setSupported).catch(() => {});
+    flagOn('brewery_incentives').then(setPlusOn).catch(() => {});
+  }, []));
   return (
     <View style={{ gap: 12 }}>
       <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
@@ -79,10 +84,11 @@ function Account({ email }: { email: string }) {
         <ThemedText style={{ fontWeight: 700 }}>{supported === 1 ? 'brewery supported' : 'breweries supported'}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">Each brewery you check into counts once.</ThemedText>
       </Card>
+      {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}
       <ThemedText>{email}</ThemedText>
       <Button kind="quiet" label="Sign out" onPress={() => supabase.auth.signOut()} />
       <Button kind="quiet" label="Delete my account" onPress={() =>
-        Alert.alert('Delete your account?', 'Your check-ins and rewards are deleted. This can’t be undone.', [
+        Alert.alert('Delete your account?', 'Your check-ins and rewards are deleted, and a Crackem Plus membership is cancelled. Stripe keeps its own record of past payments. This can’t be undone.', [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Delete', style: 'destructive', onPress: () => deleteMyAccount().catch(() => {}) },
         ])} />
