@@ -6,6 +6,7 @@ never built or last built 30+ days ago, and from the brewery's own website and I
   * hours (same reader and rules as venue_hours.py; never Google; brewery-set hours kept)
   * logo (venue_logos.py rules, uploaded to the public "logos" bucket)
   * food menu and tap list links (venue_links.py)
+  * the email the brewery publishes on its website (admin email, for the first-check-in note)
 and writes them straight to the venue. Nothing is added to the registry sheet and no events
 are pulled, so the nightly Instagram budget (~280 accounts) only spends one Business Discovery
 call per brewery here, and --limit caps that.
@@ -18,11 +19,12 @@ import datetime as dt
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
 from venue_hours import IG_ACCOUNT, extract, site_text, valid
-from venue_links import links
+from venue_links import read_site
 from venue_logos import get, site_candidates, storage, to_png
 
 
@@ -84,8 +86,13 @@ def main():
     if not ids:
         print("no pages to build")
         return 0
-    venues = db.call("GET", "/venues?select=id,name,address,website,instagram_handle,hours_source"
-                     f"&id=in.({','.join(ids)})") or []
+    cols = "id,name,address,website,instagram_handle,hours_source"
+    try:   # admin_email arrives with migration 20261204000000
+        venues = db.call("GET", f"/venues?select={cols},admin_email&id=in.({','.join(ids)})") or []
+        emails = True
+    except urllib.error.HTTPError:
+        venues = db.call("GET", f"/venues?select={cols}&id=in.({','.join(ids)})") or []
+        emails = False
 
     import anthropic
     client = anthropic.Anthropic(api_key=os.environ.get("CRACKEM_ANTHROPIC_KEY") or os.environ.get("ANTHROPIC_API_KEY"))
@@ -110,7 +117,11 @@ def main():
             except Exception as e:
                 print(f"{vid}: Claude error {str(e)[:100]}", flush=True)
         if url:
-            menu, taps = links(url, vid)
+            r = read_site(url, vid)
+            menu, taps = r["menu"], r["taps"]
+            if emails and r["email"] and not v.get("admin_email"):
+                patch["admin_email"], patch["admin_email_source"] = r["email"], r["email_source"]
+                found.append("email")
             if menu:
                 patch["menu_url"] = menu
                 found.append("menu")

@@ -119,6 +119,8 @@ def build(ef):
         "id": m["market"].lower(), "name": m["name"],
         "center": point(m["center_lat"], m["center_lon"]) if m.get("center_lat") else None,
         "tz": m.get("tz") or DEFAULT_TZ,
+        # Only US markets get the first-check-in email to the brewery.
+        "country": m.get("country") or ("US" if (m.get("tz") or DEFAULT_TZ).startswith("America/") else None),
     } for m in markets if m.get("market")]
     tz_by_market = {m["id"]: m["tz"] for m in market_rows}
 
@@ -141,6 +143,8 @@ def build(ef):
             "location": point(c["lat"], c["lon"]) if c else None,
             "menu_url": (links.get(r["venue_id"]) or {}).get("menu"),
             "taps_url": (links.get(r["venue_id"]) or {}).get("taps"),
+            "admin_email": (links.get(r["venue_id"]) or {}).get("email"),
+            "admin_email_source": (links.get(r["venue_id"]) or {}).get("email_source"),
         }
         gf = group_fit.get((r.get("instagram_handle") or "").lower().lstrip("@"))
         row["group_fit"], row["group_fit_at"] = gf if gf else ({}, None)
@@ -216,6 +220,18 @@ def main():
         print("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set", file=sys.stderr)
         return 2
     db = Rest(url, key)
+    # markets.country and venues.admin_email arrive with migration 20261204000000.
+    try:
+        db.call("GET", "/venues?select=admin_email&limit=1")
+        outreach = True
+    except urllib.error.HTTPError:
+        print("  venues.admin_email missing (migration not run yet): brewery emails not loaded")
+        outreach = False
+        markets = [{k: x for k, x in m.items() if k != "country"} for m in markets]
+    us = {m["id"] for m in markets if m.get("country") == "US"}
+    emails = [{"id": v["id"], "email": v["admin_email"], "source": v["admin_email_source"]}
+              for v in venues if v.get("admin_email") and v["market_id"] in us]
+    venues = [{k: x for k, x in v.items() if k not in ("admin_email", "admin_email_source")} for v in venues]
     db.upsert("markets", markets)
     # Menu / tap-list columns arrive with migration 20261202010000; until it's run, leave them out.
     try:
@@ -233,6 +249,10 @@ def main():
     db.upsert("venues", plain)
     db.upsert("venues", managed)
     db.upsert("events", events)
+    if outreach and emails:
+        # Never overwrites an address the brewery gave us itself; US venues only.
+        n = db.call("POST", "/rpc/set_admin_emails", {"p_rows": emails})
+        print(f"  brewery emails: {len(emails)} found on websites, {n} new or changed")
     today = dt.date.today().isoformat()
     for m in markets:
         keep = [e["id"] for e in events if e["market_id"] == m["id"]]
