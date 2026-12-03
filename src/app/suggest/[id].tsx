@@ -34,7 +34,7 @@ const NOTE_PROMPT: Partial<Record<SuggestKind, string>> = {
 
 const THANKS = {
   applied: 'Thanks! That’s on the page now.',
-  hidden: 'Thanks. Two people have said it’s closed, so it’s off the list.',
+  hidden: 'Thanks. It’s off the list while we check.',
   digest: 'Thanks! We’ll check it and update the page.',
 } as const;
 

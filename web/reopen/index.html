@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Turn a brewery back on</title>
+<style>
+  :root { --bg: #fafaf7; --card: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e2dc; --go: #2e7d32; --warn: #a15c00; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151514; --card: #1f1f1d; --ink: #f1f0ec; --muted: #a3a29c; --line: #34332f; --go: #66bb6a; --warn: #ffb74d; } }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 460px; margin: 48px auto; padding: 0 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  blockquote { margin: 16px 0; padding: 8px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  button { margin-top: 16px; width: 100%; padding: 14px; font: inherit; font-weight: 600; border: 0; border-radius: 10px; background: var(--go); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .ok { color: var(--go); font-weight: 600; } .warn { color: var(--warn); font-weight: 600; }
+</style>
+</head>
+<body>
+<main><div class="card" id="box"><p class="muted">Loading…</p></div></main>
+<script>
+const SB = 'https://dxdeqsoixtrbxyyhefdg.supabase.co';
+const KEY = 'sb_publishable_cakFUqdutMamBh8wTmp1jg_6CV91ro_';
+const box = document.getElementById('box');
+const token = new URLSearchParams(location.search).get('t') || '';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function rpc(fn) {
+  const r = await fetch(SB + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_token: token }) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function load() {
+  if (!/^[0-9a-f-]{36}$/i.test(token)) { box.innerHTML = '<h1>Link not recognised</h1><p class="muted">Use the link from the email.</p>'; return; }
+  let info;
+  try { info = await rpc('reopen_info'); } catch (e) { box.innerHTML = '<h1>Couldn’t load</h1><p class="muted">Try again in a minute.</p>'; return; }
+  if (!info) { box.innerHTML = '<h1>Link not recognised</h1><p class="muted">It may be more than 6 months old.</p>'; return; }
+  const when = new Date(info.reported_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  let html = '<h1>' + esc(info.name) + '</h1><p class="muted">' + (info.town ? esc(info.town) + ' · ' : '') + 'reported closed ' + esc(when) + '</p>';
+  if (info.note) html += '<blockquote>' + esc(info.note) + '</blockquote>';
+  if (info.hidden) {
+    html += '<p>It’s hidden from the Crackem app. If it’s still open, turn it back on.</p><button id="go">Turn it back on</button><p id="msg"></p>';
+  } else if (info.status === 'active') {
+    html += '<p class="ok">It’s showing in the app. Nothing to do.</p>';
+  } else {
+    html += '<p class="warn">It’s set to ' + esc(String(info.status).replace(/_/g, ' ')) + ', so this link can’t change it. Use Edit listing in the app.</p>';
+  }
+  box.innerHTML = html;
+  const go = document.getElementById('go');
+  if (go) go.onclick = async () => {
+    go.disabled = true;
+    try {
+      const r = await rpc('reopen_venue');
+      document.getElementById('msg').innerHTML = r.ok ? '<span class="ok">Done. It’s back in the app.</span>' : '<span class="warn">Couldn’t turn it on (' + esc(r.reason) + ').</span>';
+      if (r.ok) go.remove(); else go.disabled = false;
+    } catch (e) { document.getElementById('msg').innerHTML = '<span class="warn">Something went wrong. Try again.</span>'; go.disabled = false; }
+  };
+}
+load();
+</script>
+</body>
+</html>
