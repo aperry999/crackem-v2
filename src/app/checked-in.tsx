@@ -1,10 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Screen, Title } from '@/components/ui';
-import { ASKABLE, openReward, reportAttribute, type OpenedReward } from '@/lib/api';
+import { ASKABLE, openReward, reportAttribute, venueProgress, type OpenedReward } from '@/lib/api';
 import { clock } from '@/lib/format';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -12,7 +12,12 @@ export default function CheckedIn() {
   const p = useLocalSearchParams<{ venue: string; venueId: string; checkin: string; visited: string; total: string; first: string; grant: string; ask: string }>();
   const theme = useTheme();
   const [reward, setReward] = useState<OpenedReward | null>(null);
-  const visited = Number(p.visited), total = Number(p.total);
+  // Outside our cities the check-in's own count was a whole time zone; ask for the local one.
+  const [prog, setProg] = useState<{ visited: number; total: number; scope: 'city' | 'nearby' } | null>(null);
+  const [progFailed, setProgFailed] = useState(!p.venueId);
+  useEffect(() => { if (p.venueId) venueProgress(p.venueId).then(setProg).catch(() => setProgFailed(true)); }, [p.venueId]);
+  const visited = prog?.visited ?? Number(p.visited), total = prog?.total ?? Number(p.total);
+  const where = prog?.scope === 'nearby' ? 'within 25 miles' : 'in this city';
 
   return (
     <Screen tabs={false}>
@@ -20,15 +25,15 @@ export default function CheckedIn() {
         <Eyebrow>CHECKED IN</Eyebrow>
         <Title>{p.venue}</Title>
       </View>
-      <Card style={{ flexDirection: 'column' }}>
-        <ThemedText style={{ fontWeight: 700 }}>{visited} of {total} in this city</ThemedText>
+      {(prog || progFailed) && total > 0 && <Card style={{ flexDirection: 'column' }}>
+        <ThemedText style={{ fontWeight: 700 }}>{visited} of {total} {where}</ThemedText>
         <View style={{ height: 10, borderRadius: 5, backgroundColor: theme.backgroundSelected, overflow: 'hidden' }}>
           <View style={{ width: `${total ? (visited / total) * 100 : 0}%`, height: '100%', backgroundColor: theme.amber }} />
         </View>
         <ThemedText type="small" themeColor="textSecondary">
           {p.first ? 'A new one for you.' : 'Good to be back.'} {Math.max(total - visited, 0)} to go.
         </ThemedText>
-      </Card>
+      </Card>}
 
       {p.grant && !reward && (
         <Button kind="quiet" label="Something turned up. Tap to open" onPress={() => openReward(Number(p.grant)).then(setReward)} />
