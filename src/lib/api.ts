@@ -267,7 +267,7 @@ export async function myCity(lat: number, lon: number) {
 
 export type SuggestKind = 'closed' | 'hours_wrong' | 'hours_right' | 'dogs' | 'kids' | 'location_wrong' | 'other';
 
-/** outcome: applied (shown now), hidden (closed: off the list), digest (Crackem reviews it). */
+/** outcome: applied (shown now), hidden (closed: off the list at once, support checks), digest (Crackem reviews it). */
 export async function suggestUpdate(venueId: string, kind: SuggestKind, value?: string | null, note?: string | null) {
   return unwrap(await supabase.rpc('suggest_update', {
     p_venue: venueId, p_kind: kind, p_value: value ?? null, p_note: note ?? null,

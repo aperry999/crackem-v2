@@ -8,13 +8,12 @@ insert into venues (id, market_id, name, location, hours, group_fit) values
 update venues set status = 'city_guide' where id = 'cg';
 insert into auth.users values ('11111111-1111-1111-1111-111111111111','a@x'),('22222222-2222-2222-2222-222222222222','b@x'),('33333333-3333-3333-3333-333333333333','c@x') on conflict do nothing;
 select set_config('test.uid','11111111-1111-1111-1111-111111111111', false);
-\echo 1 one closed report: still listed; a second person: hidden
+\echo 1 one closed report hides it (closed_reports.sql tests the rest)
 select suggest_update('ipb','closed')->>'outcome';
 select status from venues where id='ipb';
+select reopen_venue(reopen_token)->>'ok' from venue_reports where kind='closed';
+update venues set reopened_at = null where id='ipb';
 select set_config('test.uid','22222222-2222-2222-2222-222222222222', false);
-select suggest_update('ipb','closed')->>'outcome';
-select status from venues where id='ipb';
-update venues set status='active' where id='ipb';
 \echo 2 hours right / wrong
 select suggest_update('ipb','hours_wrong', null, 'Closes at 10 on Mondays')->>'outcome';
 select hours_disputed_at is not null as disputed from venues where id='ipb';
