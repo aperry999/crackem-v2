@@ -4,10 +4,11 @@ import { Alert, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { breweriesSupported, deleteMyAccount, flagOn, sendCode, verifyCode } from '@/lib/api';
+import { breweriesSupported, deleteMyAccount, flagOn, isAdmin, placeTestVenue, sendCode, verifyCode } from '@/lib/api';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { supabase } from '@/lib/supabase';
+import { currentFix } from '@/lib/use-location';
 import { useSession } from '@/lib/use-session';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -73,7 +74,9 @@ function Account({ email }: { email: string }) {
   // Refresh whenever the tab comes back into view (after a check-in elsewhere).
   // Plus only shows while brewery incentives are switched on (it's what Plus unlocks).
   const [plusOn, setPlusOn] = useState(false);
+  const [admin, setAdmin] = useState(false);
   useFocusEffect(useCallback(() => {
+    isAdmin().then(setAdmin);
     breweriesSupported().then(setSupported).catch(() => {});
     flagOn('brewery_incentives').then(setPlusOn).catch(() => {});
   }, []));
@@ -85,6 +88,7 @@ function Account({ email }: { email: string }) {
         <ThemedText type="small" themeColor="textSecondary">Each brewery you check into counts once.</ThemedText>
       </Card>
       {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}
+      {admin && <Button kind="quiet" label="Put my test brewery here" onPress={() => putTestBrewery()} />}
       <ThemedText>{email}</ThemedText>
       <Button kind="quiet" label="Sign out" onPress={() => supabase.auth.signOut()} />
       <Button kind="quiet" label="Delete my account" onPress={() =>
@@ -149,4 +153,18 @@ function ArrivalSetting() {
       </Card>
     </>
   );
+}
+
+/** Staff: a private brewery where you're standing, to try check-ins and incentives without travelling. */
+async function putTestBrewery() {
+  try {
+    const fix = await currentFix();
+    const id = await placeTestVenue(fix.lat, fix.lon);
+    Alert.alert('Test brewery is here', 'Only you can see it. Move it any time with this button.', [
+      { text: 'Open it', onPress: () => router.push({ pathname: '/venue/[id]', params: { id } }) },
+      { text: 'OK', style: 'cancel' },
+    ]);
+  } catch (e) {
+    Alert.alert('Couldn’t place it', e instanceof Error ? e.message : String(e));
+  }
 }
