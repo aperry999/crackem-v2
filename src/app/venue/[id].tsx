@@ -5,7 +5,7 @@ import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
-import { ASKABLE, checkIn, incentiveStatus, isAdmin, type Incentive, cityProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { ASKABLE, checkIn, incentiveStatus, isAdmin, type Incentive, venueProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
@@ -38,7 +38,7 @@ export default function VenueScreen() {
   const { session } = useSession();
   const [venue, setVenue] = useState<Venue | null>(null);
   const [events, setEvents] = useState<VenueEvent[]>([]);
-  const [progress, setProgress] = useState<{ visited: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<{ visited: number; total: number; scope: 'city' | 'nearby' } | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ open_now: boolean | null; closes_at: string | null } | null>(null);
 
@@ -51,7 +51,7 @@ export default function VenueScreen() {
     setLoadError(null);
     getVenue(id).then((v) => {
       setVenue(v);
-      if (session) cityProgress(v.market_id).then(setProgress).catch(() => {});
+      if (session) venueProgress(v.id).then(setProgress).catch(() => {});
     }).catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
     venueEvents(id, localDate()).then(setEvents).catch(() => {});
     venueStatus(id).then(setStatus).catch(() => {});
@@ -163,9 +163,9 @@ export default function VenueScreen() {
           {week.map((e) => <EventLine key={e.id} e={e} day />)}
         </View>
       )}
-      {progress && (
+      {progress && progress.total > 0 && (
         <Card>
-          <ThemedText type="small">You’ve been to {progress.visited} of {progress.total} breweries in this city.</ThemedText>
+          <ThemedText type="small">You’ve been to {progress.visited} of {progress.total} breweries {progress.scope === 'nearby' ? 'within 25 miles' : 'in this city'}.</ThemedText>
         </Card>
       )}
       {checkedInRecently

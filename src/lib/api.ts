@@ -131,6 +131,12 @@ export async function cityProgress(market: string) {
   return rows[0] ?? { visited: 0, total: 0 };
 }
 
+/** Brewery page count: the city for our cities, else breweries within 25 miles (scope 'nearby'). */
+export async function venueProgress(venueId: string) {
+  const rows = unwrap(await supabase.rpc('venue_progress', { p_venue: venueId })) as { visited: number; total: number; scope: 'city' | 'nearby' }[];
+  return rows[0] ?? null;
+}
+
 export async function flagOn(key: string) {
   return unwrap(await supabase.rpc('flag_on', { p_key: key })) as boolean;
 }
