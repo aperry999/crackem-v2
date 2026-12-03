@@ -1,6 +1,13 @@
 -- Run after admin_edit.sql on the scratch DB.
 \set ON_ERROR_STOP 1
 update venues set overrides = '{}', status = 'active' where id = 'ipb';
+-- Once Crackem Plus exists, redeeming needs it: make the admin a member.
+do $$ begin
+  if to_regclass('plus_members') is not null then
+    insert into plus_members (user_id, status, valid_until) values ('99999999-9999-9999-9999-999999999999', 'active', now() + interval '30 days')
+    on conflict (user_id) do update set status = 'active', valid_until = excluded.valid_until;
+  end if;
+end $$;
 select st_y(location::geometry) lat, st_x(location::geometry) lon from venues where id = 'ipb' \gset
 \echo 1 non-admin cannot set; admin sets
 select set_config('test.uid','11111111-1111-1111-1111-111111111111', false);

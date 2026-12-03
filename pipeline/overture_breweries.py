@@ -121,6 +121,7 @@ def clean(rows):
             "instagram": instagram(r["socials"]), "lat": lat, "lon": lon,
             "market_id": market_for(state, lon),
             "closed": r["operating_status"] in ("permanently_closed", "temporarily_closed"),
+            "state": state if re.fullmatch(r"[A-Z]{2}", state) else "",
         })
     return out
 

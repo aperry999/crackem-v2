@@ -340,7 +340,7 @@ export async function incentiveStatus(venueIds: string[]) {
 export type RedeemResult =
   | { ok: true; committed: boolean; redeemed_at?: string; available_at?: string;
       checkin?: { ok: boolean; checkin_id: number; first_visit: boolean; visited: number; total: number; pending_checkin: number | null } | null }
-  | { ok: false; reason: 'too_far' | 'mock_location' | 'not_yet' | 'gone' | 'off'; available_at?: string };
+  | { ok: false; reason: 'too_far' | 'mock_location' | 'not_yet' | 'gone' | 'off' | 'not_plus'; available_at?: string };
 
 /** commit false = check you're at the brewery and it's available; true = the bartender's tap. */
 export async function redeemIncentive(id: number, fix: { lat: number; lon: number; mocked: boolean }, commit: boolean) {
@@ -358,4 +358,36 @@ export async function adminGetIncentive(venueId: string) {
 /** Empty title turns the brewery's incentive off. */
 export async function adminSetIncentive(venueId: string, title: string, details: string, days: number) {
   return unwrap(await supabase.rpc('admin_set_incentive', { p_venue: venueId, p_title: title, p_details: details, p_days: days }));
+}
+
+// Crackem Plus ---------------------------------------------------------------------------------
+
+export type PlusStatus = { plus: boolean; status: string; valid_until: string | null; checked_at: string | null; pending: boolean };
+
+export async function plusStatus() {
+  return unwrap(await supabase.rpc('plus_status')) as PlusStatus;
+}
+
+/** Ask Stripe again (by your sign-in email) and wait up to ~8 s for the answer. */
+export async function refreshPlus(): Promise<PlusStatus> {
+  const r = unwrap(await supabase.rpc('plus_refresh')) as { ok: boolean; reason?: string };
+  if (!r.ok) return plusStatus();
+  for (let i = 0; i < 8; i++) {
+    await new Promise((res) => setTimeout(res, 1000));
+    const s = await plusStatus();
+    if (!s.pending) return s;
+  }
+  return plusStatus();
+}
+
+/** Old enough (a day) or past the paid-through date: worth asking Stripe again. */
+export function plusStale(s: PlusStatus) {
+  if (!s.checked_at) return true;
+  if (Date.now() - new Date(s.checked_at).getTime() > 864e5) return true;
+  return !!s.valid_until && new Date(s.valid_until).getTime() < Date.now();
+}
+
+export async function appConfig() {
+  const { data } = await supabase.from('app_config').select('key, value');
+  return Object.fromEntries(((data ?? []) as { key: string; value: string }[]).map((r) => [r.key, r.value])) as Record<string, string>;
 }
