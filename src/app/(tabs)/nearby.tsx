@@ -13,7 +13,7 @@ import { useLocation } from '@/lib/use-location';
 export default function Nearby() {
   const { coords, denied } = useLocation();
   const [venues, setVenues] = useState<NearbyVenue[]>([]);
-  const [view, setView] = useState<'list' | 'map'>('list');
+  const [view, setView] = useState<'list' | 'map'>('map');
   useEffect(() => {
     if (coords && supabaseConfigured) nearbyVenues(coords.lat, coords.lon, 25).then(setVenues).catch(() => {});
   }, [coords]);
@@ -24,7 +24,7 @@ export default function Nearby() {
         <Title>Nearby</Title>
       </View>
       <Segmented label="Show as" value={view} onChange={setView}
-        options={[{ value: 'list', label: 'List' }, { value: 'map', label: 'Map' }]} />
+        options={[{ value: 'map', label: 'Map' }, { value: 'list', label: 'List' }]} />
       {denied && <ThemedText themeColor="textSecondary">Location is off, so this is centered on downtown Orlando.</ThemedText>}
       {view === 'map'
         ? (coords && <NearbyMap coords={coords} />)
