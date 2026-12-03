@@ -1,11 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import Animated, { FadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withDelay, withTiming, Easing } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Screen, Title } from '@/components/ui';
 import { ASKABLE, openReward, reportAttribute, venueProgress, type OpenedReward } from '@/lib/api';
 import { clock } from '@/lib/format';
+import { feedback } from '@/lib/feedback';
 import { useTheme } from '@/hooks/use-theme';
 
 export default function CheckedIn() {
@@ -18,22 +20,31 @@ export default function CheckedIn() {
   useEffect(() => { if (p.venueId) venueProgress(p.venueId).then(setProg).catch(() => setProgFailed(true)); }, [p.venueId]);
   const visited = prog?.visited ?? Number(p.visited), total = prog?.total ?? Number(p.total);
   const where = prog?.scope === 'nearby' ? 'within 25 miles' : 'in this city';
+  const isNew = !!p.first;
+  const complete = isNew && total > 0 && visited >= total;
+
+  // One buzz (and chime, if sounds are on) when the screen opens; a brewery new to you gets more.
+  useEffect(() => { feedback(isNew ? 'new' : 'checkin'); }, [isNew]);
 
   return (
     <Screen tabs={false}>
-      <View style={{ gap: 6, alignItems: 'center' }}>
+      <Animated.View entering={ZoomIn.springify().damping(14)} style={{ gap: 6, alignItems: 'center' }}>
         <Eyebrow>CHECKED IN</Eyebrow>
         <Title>{p.venue}</Title>
-      </View>
-      {(prog || progFailed) && total > 0 && <Card style={{ flexDirection: 'column' }}>
+        {isNew && (
+          <Animated.View entering={ZoomIn.delay(350).springify().damping(9)}
+            style={{ marginTop: 4, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, backgroundColor: theme.amber }}>
+            <ThemedText type="smallBold" style={{ color: '#1f1a14' }}>{complete ? 'EVERY ONE ' + (prog?.scope === 'nearby' ? 'NEARBY' : 'IN THE CITY') : 'NEW TO YOU'}</ThemedText>
+          </Animated.View>
+        )}
+      </Animated.View>
+      {(prog || progFailed) && total > 0 && <Animated.View entering={FadeIn.delay(150)}><Card style={{ flexDirection: 'column' }}>
         <ThemedText style={{ fontWeight: 700 }}>{visited} of {total} {where}</ThemedText>
-        <View style={{ height: 10, borderRadius: 5, backgroundColor: theme.backgroundSelected, overflow: 'hidden' }}>
-          <View style={{ width: `${total ? (visited / total) * 100 : 0}%`, height: '100%', backgroundColor: theme.amber }} />
-        </View>
+        <ProgressBar from={isNew ? visited - 1 : visited} to={visited} total={total} />
         <ThemedText type="small" themeColor="textSecondary">
-          {p.first ? 'A new one for you.' : 'Good to be back.'} {Math.max(total - visited, 0)} to go.
+          {complete ? 'You’ve been to every one. Nice work.' : `${isNew ? 'A new one for you.' : 'Good to be back.'} ${Math.max(total - visited, 0)} to go.`}
         </ThemedText>
-      </Card>}
+      </Card></Animated.View>}
 
       {p.grant && !reward && (
         <Button kind="quiet" label="Something turned up. Tap to open" onPress={() => openReward(Number(p.grant)).then(setReward)} />
@@ -50,6 +61,21 @@ export default function CheckedIn() {
       <OneQuestion venueId={p.venueId} checkinId={Number(p.checkin)} ask={p.ask} />
       <Button label="Back to today" kind="quiet" onPress={() => router.dismissTo('/')} />
     </Screen>
+  );
+}
+
+/** Fills from where you were to where you are now, so a new brewery visibly moves the bar. */
+function ProgressBar({ from, to, total }: { from: number; to: number; total: number }) {
+  const theme = useTheme();
+  const w = useSharedValue(Math.max(from, 0) / total);
+  useEffect(() => {
+    w.value = withDelay(450, withTiming(to / total, { duration: 700, easing: Easing.out(Easing.cubic) }));
+  }, [to, total, w]);
+  const style = useAnimatedStyle(() => ({ width: `${Math.min(w.value, 1) * 100}%` }));
+  return (
+    <View style={{ height: 10, borderRadius: 5, backgroundColor: theme.backgroundSelected, overflow: 'hidden' }}>
+      <Animated.View style={[{ height: '100%', backgroundColor: theme.amber }, style]} />
+    </View>
   );
 }
 

@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import { currentFix } from '@/lib/use-location';
 import { useSession } from '@/lib/use-session';
 import { useTheme } from '@/hooks/use-theme';
+import { setSoundsOn, soundsAvailable, useSoundsOn } from '@/lib/feedback';
 
 export default function You() {
   const { session } = useSession();
@@ -127,7 +128,22 @@ function Settings() {
         </ThemedText>
       </Card>
       <ArrivalSetting />
+      {soundsAvailable() && <SoundSetting />}
     </View>
+  );
+}
+
+function SoundSetting() {
+  const theme = useTheme();
+  const on = useSoundsOn();
+  return (
+    <Card style={{ flexDirection: 'column', gap: 4 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
+        <ThemedText nativeID="sound-label" style={{ flex: 1 }}>Sounds</ThemedText>
+        <Switch accessibilityLabelledBy="sound-label" value={on} onValueChange={setSoundsOn} trackColor={{ true: theme.amber }} />
+      </View>
+      <ThemedText type="small" themeColor="textSecondary">A short chime when you check in or use an incentive. Stays quiet when your phone is on silent.</ThemedText>
+    </Card>
   );
 }
 

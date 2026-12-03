@@ -1,11 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
+import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Screen } from '@/components/ui';
 import { backOn, failAlert } from '@/components/incentive';
 import { redeemIncentive } from '@/lib/api';
+import { feedback } from '@/lib/feedback';
 import { cancelReminder, remindIncentiveBack } from '@/lib/reminders';
 import { currentFix } from '@/lib/use-location';
 import { useTheme } from '@/hooks/use-theme';
@@ -37,6 +39,7 @@ export default function Redeem() {
       const back = r.available_at ?? new Date().toISOString();
       // Redeeming checks them in on the spot (no 15-minute wait); drop any check-in timer reminder.
       if (r.checkin?.pending_checkin) cancelReminder(r.checkin.pending_checkin).catch(() => {});
+      feedback('redeem');
       setDone({ at: r.redeemed_at ?? new Date().toISOString(), back, checkedIn: !!r.checkin?.ok });
       remindIncentiveBack(new Date(back), venue, venueId, title).catch(() => {});
     } catch (e) {
@@ -55,7 +58,8 @@ export default function Redeem() {
         </Pressable>
       )}
       <Eyebrow>{done ? 'REDEEMED' : 'SHOW THIS TO YOUR BARTENDER'}</Eyebrow>
-      <View style={{ backgroundColor: color, borderRadius: 20, padding: 24, gap: 10, alignItems: 'center' }}>
+      <Animated.View key={done ? 'done' : 'live'} entering={done ? ZoomIn.springify().damping(12) : undefined}
+        style={{ backgroundColor: color, borderRadius: 20, padding: 24, gap: 10, alignItems: 'center' }}>
         <ThemedText style={{ color: '#fff', fontSize: 15, fontWeight: 700 }}>{venue}</ThemedText>
         <ThemedText style={{ color: '#fff', fontSize: 30, lineHeight: 36, fontWeight: 800, textAlign: 'center' }}>🎁 {title}</ThemedText>
         {details ? <ThemedText style={{ color: '#fff', textAlign: 'center' }}>{details}</ThemedText> : null}
@@ -63,10 +67,14 @@ export default function Redeem() {
           {done ? `✓ ${timeFmt.format(new Date(done.at))}` : timeFmt.format(now)}
         </ThemedText>
         <ThemedText style={{ color: '#fff' }}>{dateFmt.format(done ? new Date(done.at) : now)}</ThemedText>
-      </View>
+      </Animated.View>
       {done ? (
         <>
-          {done.checkedIn && <ThemedText themeColor="open" style={{ textAlign: 'center', fontWeight: 700 }}>✓ You’re checked in at {venue}</ThemedText>}
+          {done.checkedIn && (
+            <Animated.View entering={FadeInDown.delay(250)}>
+              <ThemedText themeColor="open" style={{ textAlign: 'center', fontWeight: 700 }}>✓ You’re checked in at {venue}</ThemedText>
+            </Animated.View>
+          )}
           <ThemedText style={{ textAlign: 'center' }}>Enjoy! It’s {backOn(done.back).toLowerCase()}, and we’ll let you know.</ThemedText>
           <Button label="Done" onPress={() => router.back()} />
         </>
