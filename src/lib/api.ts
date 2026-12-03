@@ -278,6 +278,13 @@ export async function suggestUpdate(venueId: string, kind: SuggestKind, value?: 
 export type FoundVenue = { id: string; name: string; town: string | null; address: string | null; miles: number | null; lat: number | null; lon: number | null; hidden: boolean };
 
 /** Breweries already on Crackem whose name matches, nearest first. */
+export type SearchHit = { venue_id: string; name: string; town: string | null; state: string | null; tier: Tier; miles: number | null };
+
+/** Home search by name: ignores case, spaces and punctuation ("sun creek" finds SunCreek). */
+export async function searchVenues(q: string, near?: { lat: number; lon: number } | null) {
+  return unwrap(await supabase.rpc('search_venues', { p_q: q, p_lat: near?.lat ?? null, p_lon: near?.lon ?? null })) as SearchHit[];
+}
+
 export async function findVenues(q: string, near?: { lat: number; lon: number } | null) {
   return unwrap(await supabase.rpc('find_venues', { p_q: q, p_lat: near?.lat ?? null, p_lon: near?.lon ?? null })) as FoundVenue[];
 }
