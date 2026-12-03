@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Image, RefreshControl, View } from 'react-native';
 
+import { BrewerySearch, SearchResults } from '@/components/brewery-search';
 import { EventsHome } from '@/components/events-home';
 import { PlacesHome } from '@/components/places-home';
 import { Segmented } from '@/components/segmented';
@@ -18,6 +19,8 @@ export default function Today() {
   const [view, setView] = useState<'places' | 'events'>('places');
   const theme = useTheme();
   const [reload, setReload] = useState(0);
+  const [q, setQ] = useState('');
+  const searching = q.trim().length >= 2;
 
   return (
     <Screen refreshControl={<RefreshControl refreshing={false} onRefresh={() => setReload((n) => n + 1)} />}>
@@ -27,16 +30,20 @@ export default function Today() {
         <Eyebrow>{today.format(new Date()).toUpperCase()}</Eyebrow>
         <Title>Today</Title>
       </View>
-      <Segmented
-        label="Home view"
-        value={view}
-        onChange={setView}
-        options={[{ value: 'places', label: 'Near me' }, { value: 'events', label: 'Events' }]}
-      />
+      {supabaseConfigured && <BrewerySearch q={q} setQ={setQ} />}
+      {searching && <SearchResults q={q} coords={coords} />}
+      {!searching && (
+        <Segmented
+          label="Home view"
+          value={view}
+          onChange={setView}
+          options={[{ value: 'places', label: 'Near me' }, { value: 'events', label: 'Events' }]}
+        />
+      )}
       {denied && <ThemedText type="small" themeColor="textSecondary">Location is off, so distances are from downtown Orlando.</ThemedText>}
       {!supabaseConfigured && <ThemedText themeColor="warn">Backend not configured. Copy .env.example to .env.</ThemedText>}
-      {supabaseConfigured && !coords && <ActivityIndicator color={theme.amber} />}
-      {supabaseConfigured && coords && (view === 'events'
+      {supabaseConfigured && !coords && !searching && <ActivityIndicator color={theme.amber} />}
+      {supabaseConfigured && coords && !searching && (view === 'events'
         ? <EventsHome coords={coords} reload={reload} />
         : <PlacesHome coords={coords} reload={reload} />)}
     </Screen>
