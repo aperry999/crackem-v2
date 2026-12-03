@@ -203,9 +203,9 @@ export type HomePlace = {
 };
 
 /** Location-based home: open breweries near you, ranked by the brewery decision points. */
-export async function homePlaces(lat: number, lon: number, group: { kids: boolean; dog: boolean }, radiusMi = 10) {
+export async function homePlaces(lat: number, lon: number, group: { kids: boolean; dog: boolean }, radiusMi = 15) {
   return unwrap(await supabase.rpc('home_places', {
-    p_lat: lat, p_lon: lon, p_radius_mi: radiusMi, p_kids: group.kids, p_dog: group.dog,
+    p_lat: lat, p_lon: lon, p_radius_mi: radiusMi, p_kids: group.kids, p_dog: group.dog, p_limit: 60,
   })) as HomePlace[];
 }
 
