@@ -391,3 +391,8 @@ export async function appConfig() {
   const { data } = await supabase.from('app_config').select('key, value');
   return Object.fromEntries(((data ?? []) as { key: string; value: string }[]).map((r) => [r.key, r.value])) as Record<string, string>;
 }
+
+/** Staff: put (or move) your private test brewery where you're standing. Returns its id. */
+export async function placeTestVenue(lat: number, lon: number) {
+  return unwrap(await supabase.rpc('admin_place_test_venue', { p_lat: lat, p_lon: lon })) as string;
+}
