@@ -69,6 +69,15 @@ def logo(vid, url):
     return False
 
 
+def to_build(rows, limit):
+    """Never built, or built over 30 days ago and checked into since (rows arrive pre-filtered
+    to those two cases, in priority order)."""
+    when = lambda t: dt.datetime.fromisoformat(t) if t else None
+    out = [r["venue_id"] for r in rows
+           if not r.get("built_at") or (r.get("last_checkin_at") and when(r["last_checkin_at"]) > when(r["built_at"]))]
+    return out[:limit]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=20, help="breweries per night (each costs one Instagram call)")
@@ -79,10 +88,12 @@ def main():
         ids = [x for x in a.only.split(",") if x]
     else:
         stale = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)).isoformat()
-        q = db.call("GET", "/venue_page_requests?select=venue_id"
-                    f"&or=(built_at.is.null,and(built_at.lt.{urllib.parse.quote(stale)},last_checkin_at.gt.built_at))"
-                    f"&order=checkins.desc,first_checkin_at.asc&limit={a.limit}") or []
-        ids = [r["venue_id"] for r in q]
+        # PostgREST can't compare two columns, so "checked into again since the last build"
+        # is filtered here.
+        q = db.call("GET", "/venue_page_requests?select=venue_id,built_at,last_checkin_at"
+                    f"&or=(built_at.is.null,built_at.lt.{urllib.parse.quote(stale)})"
+                    "&order=checkins.desc,first_checkin_at.asc") or []
+        ids = to_build(q, a.limit)
     if not ids:
         print("no pages to build")
         return 0
