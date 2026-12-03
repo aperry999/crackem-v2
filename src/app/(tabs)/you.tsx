@@ -1,10 +1,10 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Switch, TextInput, View } from 'react-native';
+import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { breweriesSupported, deleteMyAccount, flagOn, isAdmin, placeTestVenue, sendCode, verifyCode } from '@/lib/api';
+import { breweriesSupported, deleteMyAccount, flagOn, isAdmin, placeTestVenue, sendCode, verifyCode, yearInReview, type YearReview } from '@/lib/api';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { supabase } from '@/lib/supabase';
@@ -75,8 +75,10 @@ function Account({ email }: { email: string }) {
   // Plus only shows while brewery incentives are switched on (it's what Plus unlocks).
   const [plusOn, setPlusOn] = useState(false);
   const [admin, setAdmin] = useState(false);
+  const [year, setYear] = useState<YearReview | null>(null);
   useFocusEffect(useCallback(() => {
     isAdmin().then(setAdmin);
+    yearInReview().then(setYear).catch(() => {});
     breweriesSupported().then(setSupported).catch(() => {});
     flagOn('brewery_incentives').then(setPlusOn).catch(() => {});
   }, []));
@@ -87,8 +89,10 @@ function Account({ email }: { email: string }) {
         <ThemedText style={{ fontWeight: 700 }}>{supported === 1 ? 'brewery supported' : 'breweries supported'}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">Each brewery you check into counts once.</ThemedText>
       </Card>
+      {year && year.visits > 0 && <YearCard y={year} />}
       {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}
       {admin && <Button kind="quiet" label="Put my test brewery here" onPress={() => putTestBrewery()} />}
+      {admin && !year && <Button kind="quiet" label="Preview year in review" onPress={() => router.push('/year')} />}
       <ThemedText>{email}</ThemedText>
       <Button kind="quiet" label="Sign out" onPress={() => supabase.auth.signOut()} />
       <Button kind="quiet" label="Delete my account" onPress={() =>
@@ -152,6 +156,23 @@ function ArrivalSetting() {
         </ThemedText>
       </Card>
     </>
+  );
+}
+
+/** Shows on the You tab from the Monday after December's first weekend to January 31. */
+function YearCard({ y }: { y: YearReview }) {
+  const top = y.top[0];
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push('/year')}
+      style={({ pressed }) => ({ gap: 6, padding: 20, borderRadius: 20, backgroundColor: '#1f1a14', opacity: pressed ? 0.85 : 1 })}>
+      <ThemedText type="code" style={{ color: '#f0b85e' }}>YOUR {y.year} ON CRACKEM</ThemedText>
+      <ThemedText style={{ color: '#f7f5ef', fontSize: 24, lineHeight: 28, fontWeight: 800 }}>
+        {top ? `Your #1: ${top.name}` : `${y.breweries} breweries`}
+      </ThemedText>
+      <ThemedText style={{ color: '#d9cfbf' }}>
+        {y.visits} {y.visits === 1 ? 'visit' : 'visits'} to {y.breweries} {y.breweries === 1 ? 'brewery' : 'breweries'} this year. See your year ›
+      </ThemedText>
+    </Pressable>
   );
 }
 

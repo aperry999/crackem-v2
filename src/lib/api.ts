@@ -137,6 +137,18 @@ export async function venueProgress(venueId: string) {
   return rows[0] ?? null;
 }
 
+export type YearReview = {
+  year: number; visits: number; breweries: number; new_breweries: number; towns: number; states: number;
+  top_day: string | null; top_month: string | null; redeemed: number;
+  first: { venue_id: string; name: string; at: string } | null;
+  top: { venue_id: string; name: string; town: string | null; state: string | null; visits: number; last_at: string }[];
+};
+
+/** Year in review: null outside its window (Monday after December's first weekend to Jan 31); admins can preview a year. */
+export async function yearInReview(year?: number) {
+  return unwrap(await supabase.rpc('year_in_review', year ? { p_year: year } : {})) as YearReview | null;
+}
+
 export async function flagOn(key: string) {
   return unwrap(await supabase.rpc('flag_on', { p_key: key })) as boolean;
 }
