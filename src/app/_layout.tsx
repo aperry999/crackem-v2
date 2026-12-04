@@ -3,6 +3,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { AppState, useColorScheme } from 'react-native';
 
+import { SplashOverlay } from '@/components/splash-overlay';
 import { refreshRegions } from '@/lib/arrivals';
 import '@/lib/reminders';
 
@@ -30,7 +31,9 @@ export default function RootLayout() {
         <Stack.Screen name="redeem" options={{ gestureEnabled: false }} />
         <Stack.Screen name="checking-in" options={{ presentation: 'modal' }} />
         <Stack.Screen name="checked-in" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="splash-admin" />
       </Stack>
+      <SplashOverlay />
     </ThemeProvider>
   );
 }
