@@ -7,7 +7,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 
-type Kind = 'checkin' | 'new' | 'redeem' | 'repeat' | 'tap';
+type Kind = 'checkin' | 'new' | 'redeem' | 'repeat' | 'tap' | 'win';
 
 let Haptics: typeof import('expo-haptics') | null = null;
 try { Haptics = require('expo-haptics'); } catch { Haptics = null; }
@@ -18,6 +18,7 @@ const SOUNDS = {
   checkin: require('../../assets/sounds/checkin.wav'),
   new: require('../../assets/sounds/new.wav'),
   redeem: require('../../assets/sounds/redeem.wav'),
+  win: require('../../assets/sounds/win.wav'),
 } as const;
 
 // Sounds: off unless the person turns them on (You tab). Kept on the phone.
@@ -49,7 +50,7 @@ function play(kind: keyof typeof SOUNDS) {
     const p = Audio.createAudioPlayer(SOUNDS[kind]);
     p.volume = 0.6;
     p.play();
-    setTimeout(() => { try { p.remove(); } catch {} }, 2000);
+    setTimeout(() => { try { p.remove(); } catch {} }, 3000);
   } catch {}
 }
 
@@ -61,5 +62,24 @@ export function feedback(kind: Kind) {
       if (kind === 'new') setTimeout(() => Haptics?.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}), 180);
     }
   } catch {}
-  if (kind === 'checkin' || kind === 'new' || kind === 'redeem') play(kind);
+  if (kind === 'checkin' || kind === 'new' || kind === 'redeem' || kind === 'win') play(kind);
+}
+
+// Spin Day wheel clicks: one player reused for every tick (dozens in four seconds), plus a light
+// buzz. Call startTicks once per spin with the tick times in ms; it returns a cancel function.
+let tickPlayer: { seekTo: (s: number) => unknown; play: () => void; remove: () => void; volume: number } | null = null;
+export function startTicks(timesMs: number[]) {
+  if (soundsOn && Audio && !tickPlayer) {
+    try {
+      Audio.setAudioModeAsync({ playsInSilentMode: false, interruptionMode: 'mixWithOthers' }).catch(() => {});
+      audioReady = true;
+      tickPlayer = Audio.createAudioPlayer(require('../../assets/sounds/tick.wav'));
+      tickPlayer.volume = 0.5;
+    } catch { tickPlayer = null; }
+  }
+  const timers = timesMs.map((ms) => setTimeout(() => {
+    try { Haptics?.selectionAsync().catch(() => {}); } catch {}
+    if (soundsOn && tickPlayer) { try { tickPlayer.seekTo(0); tickPlayer.play(); } catch {} }
+  }, ms));
+  return () => timers.forEach(clearTimeout);
 }

@@ -21,3 +21,14 @@ select spin_status('sp1') is null as hidden, spin_wheel('sp1', 28.60, -81.36)->>
 \echo flag on for them, not the day -> not_today
 insert into flag_users (key, user_id) values ('spin_day','44444444-4444-4444-4444-444444444444');
 select spin_status('sp1')->>'can_spin' as can, spin_wheel('sp1', 28.60, -81.36)->>'reason' as reason;
+\echo staff reset: plain user refused; admin clears own spin and can spin again
+\set ON_ERROR_STOP 0
+select set_config('test.uid','44444444-4444-4444-4444-444444444444', false);
+select reset_my_spin('sp1') as plain_reset;
+\set ON_ERROR_STOP 1
+select set_config('test.uid','22222222-2222-2222-2222-222222222222', false);
+select count(*) as before from spin_results where venue_id='sp1' and user_id='22222222-2222-2222-2222-222222222222';
+select reset_my_spin('sp1') as reset;
+select spin_status('sp1')->>'can_spin' as can_spin;
+select (spin_wheel('sp1', 28.60, -81.36)) ? 'label' as spun_again;
+\set ON_ERROR_STOP 1
