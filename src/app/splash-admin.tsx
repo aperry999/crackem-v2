@@ -41,7 +41,7 @@ export default function SplashAdmin() {
       <Eyebrow>STAFF</Eyebrow>
       <Title>Opening screen</Title>
       <ThemedText themeColor="textSecondary">
-        Shows for about 3 seconds when the app starts: {count === null ? 'the' : count.toLocaleString()} breweries on Crackem, then the next quote in this list.
+        Shows for about 3 seconds when the app starts: {count === null ? 'the' : count.toLocaleString()} craft venues on Crackem, then the next quote in this list.
       </ThemedText>
       <View style={{ gap: 6 }}>
         <ThemedText type="smallBold" nativeID="lbl-quotes">Quotes, one per line</ThemedText>

@@ -1,5 +1,5 @@
 // Opening splash, shown once per cold start (not when coming back from the background): the
-// number of breweries on Crackem and the next Crackem quote, or a staff message in its place.
+// number of craft venues on Crackem and the next Crackem quote, or a staff message in its place.
 // About 3 seconds, then it dissolves; a tap skips it.
 //
 // It must never slow the app down, so it shows what was cached last time right away and refreshes
@@ -76,7 +76,7 @@ export function SplashOverlay() {
               <ThemedText style={{ fontSize: 44, lineHeight: 52, fontWeight: 800, color: theme.amberInk, fontVariant: ['tabular-nums'] }}>
                 {withCommas(info.breweries)}
               </ThemedText>
-              <ThemedText themeColor="textSecondary" style={{ fontSize: 17 }}>breweries on Crackem</ThemedText>
+              <ThemedText themeColor="textSecondary" style={{ fontSize: 17 }}>craft venues on Crackem</ThemedText>
             </Animated.View>
           ) : null}
         </View>
