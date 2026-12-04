@@ -7,7 +7,7 @@ import { SpinWheel } from '@/components/spin-wheel';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Screen, Title } from '@/components/ui';
 import { isAdmin, redeemSpin, resetMySpin, spinStatus, spinWheel, type SpinResult, type SpinStatus } from '@/lib/api';
-import { feedback } from '@/lib/feedback';
+import { feedback, startTicks } from '@/lib/feedback';
 import { currentFix } from '@/lib/use-location';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -67,7 +67,7 @@ export default function SpinScreen() {
   function landed(r: SpinResult) {
     setSpinning(false);
     setResult(r);
-    feedback(r.is_prize ? 'new' : 'tap');
+    feedback(r.is_prize ? 'win' : 'tap');
   }
 
   async function spin() {
@@ -85,6 +85,13 @@ export default function SpinScreen() {
       const wobble = (Math.random() - 0.5) * step * 0.6;
       const target = 360 * 6 - r.prize_index * step + wobble;
       feedback('tap');
+      // A click each time a slice edge passes the pointer. The wheel follows easeOutCubic,
+      // angle = target * (1 - (1 - t)^3), so edge k passes at t = 1 - (1 - a/target)^(1/3).
+      const from = rotation.value, span = target - from, ticks: number[] = [];
+      for (let a = step / 2 - (from % step); a < span; a += step) {
+        if (a > 0) ticks.push(4200 * (1 - Math.cbrt(1 - a / span)));
+      }
+      startTicks(ticks);
       rotation.value = withTiming(target, { duration: 4200, easing: Easing.out(Easing.cubic) }, (done) => {
         if (done) runOnJS(landed)(r);
       });
