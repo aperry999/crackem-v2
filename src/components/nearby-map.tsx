@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import MapView, { Callout, Marker, type Region } from 'react-native-maps';
 
 import { ThemedText } from '@/components/themed-text';
@@ -55,10 +55,25 @@ export function NearbyMap({ coords }: { coords: Coords }) {
           </Marker>
         ))}
       </MapView>
+      <View pointerEvents="none" style={styles.legend} accessibilityLabel="Pin colors: green open now, red closed now, other hours unknown">
+        {([['Open now', theme.open], ['Closed now', theme.closed], ['Hours unknown', UNKNOWN_DOT ?? theme.textSecondary]] as const).map(([label, c]) => (
+          <View key={label} style={styles.legendRow}>
+            <View style={[styles.dot, { backgroundColor: c }]} />
+            <ThemedText type="small" style={{ color: '#1f1a14' }}>{label}</ThemedText>
+          </View>
+        ))}
+      </View>
     </View>
   );
 }
 
+// Android map pins only take a hue, so the grey "hours unknown" pin shows there as orange.
+// The legend dot matches what the pin really looks like.
+const UNKNOWN_DOT = Platform.OS === 'android' ? '#ff9a1f' : null;
+
 const styles = StyleSheet.create({
   wrap: { height: 520, borderRadius: 16, overflow: 'hidden', borderWidth: 1 },
+  legend: { position: 'absolute', left: 10, top: 10, backgroundColor: 'rgba(255,255,255,0.92)', borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, gap: 3 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
 });
