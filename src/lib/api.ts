@@ -447,3 +447,13 @@ export async function appConfig() {
 export async function placeTestVenue(lat: number, lon: number) {
   return unwrap(await supabase.rpc('admin_place_test_venue', { p_lat: lat, p_lon: lon })) as string;
 }
+
+/** Opening splash: brewery count, the quote list, and a message that replaces the quote when set. */
+export type SplashInfo = { breweries: number; quotes: string[]; message: string | null };
+export async function splashInfo() {
+  return unwrap(await supabase.rpc('splash_info')) as SplashInfo;
+}
+/** Staff: change the splash quotes and message (blank message = show quotes). */
+export async function adminSetSplash(quotes: string[], message: string) {
+  return unwrap(await supabase.rpc('admin_set_splash', { p_quotes: quotes, p_message: message })) as SplashInfo;
+}
