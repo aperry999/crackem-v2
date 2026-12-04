@@ -161,6 +161,10 @@ export async function spinWheel(venueId: string, at: { lat: number; lon: number;
   return unwrap(await supabase.rpc('spin_wheel', { p_venue: venueId, p_lat: at.lat, p_lon: at.lon, p_mocked: !!at.mocked })) as
     ({ ok: true } & SpinResult) | { ok: false; reason: 'off' | 'not_today' | 'too_far' | 'mock_location' | 'already_spun' };
 }
+/** Staff only: clear your own spin here today (for demos). */
+export async function resetMySpin(venueId: string) {
+  return unwrap(await supabase.rpc('reset_my_spin', { p_venue: venueId })) as boolean;
+}
 export async function redeemSpin(resultId: number) {
   return unwrap(await supabase.rpc('redeem_spin', { p_result: resultId })) as { ok: boolean; reason?: string; redeemed_at?: string };
 }

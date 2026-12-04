@@ -6,7 +6,7 @@ import Animated, { Easing, FadeInDown, ZoomIn, runOnJS, useSharedValue, withTimi
 import { SpinWheel } from '@/components/spin-wheel';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Screen, Title } from '@/components/ui';
-import { redeemSpin, spinStatus, spinWheel, type SpinResult, type SpinStatus } from '@/lib/api';
+import { isAdmin, redeemSpin, resetMySpin, spinStatus, spinWheel, type SpinResult, type SpinStatus } from '@/lib/api';
 import { feedback } from '@/lib/feedback';
 import { currentFix } from '@/lib/use-location';
 import { useTheme } from '@/hooks/use-theme';
@@ -32,17 +32,36 @@ export default function SpinScreen() {
   const [showBar, setShowBar] = useState(false);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(new Date());
+  const [admin, setAdmin] = useState(false);
   const rotation = useSharedValue(0);
 
-  useEffect(() => {
+  function load() {
     spinStatus(venueId).then((s) => {
       setSt(s);
-      if (s?.result) {
-        setResult(s.result);
-        rotation.value = -s.result.prize_index * (360 / s.prizes.length);
-      }
+      setResult(s?.result ?? null);
+      if (s?.result) rotation.value = -s.result.prize_index * (360 / s.prizes.length);
     }).catch(() => setSt(null));
-  }, [venueId, rotation]);
+  }
+  useEffect(load, [venueId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { isAdmin().then(setAdmin); }, []);
+
+  // Staff demo: wipe today's spin and start over.
+  async function reset() {
+    setBusy(true);
+    try {
+      await resetMySpin(venueId);
+      setShowBar(false);
+      rotation.value = 0;
+      load();
+    } catch (e) {
+      Alert.alert('Couldn’t reset', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const resetButton = admin && result && !spinning
+    ? <Button kind="quiet" label="Reset spin (staff demo)" onPress={reset} disabled={busy} />
+    : null;
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
 
   function landed(r: SpinResult) {
@@ -118,7 +137,10 @@ export default function SpinScreen() {
           <ThemedText style={{ color: '#fff' }}>{dateFmt.format(done ? new Date(result.redeemed_at!) : now)}</ThemedText>
         </Animated.View>
         {done ? (
-          <Button label="Done" onPress={() => router.back()} />
+          <>
+            <Button label="Done" onPress={() => router.back()} />
+            {resetButton}
+          </>
         ) : (
           <>
             <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>Bartender: tap Redeem when you’ve given it. It can’t be undone.</ThemedText>
@@ -164,6 +186,7 @@ export default function SpinScreen() {
           {!st.can_spin && !st.result && <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>Come back on {st.day_name}.</ThemedText>}
         </>
       )}
+      {resetButton}
       <Button kind="quiet" label="Back" onPress={() => router.back()} />
     </Screen>
   );
