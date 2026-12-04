@@ -4,7 +4,7 @@ import { Alert, Pressable, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { adminGetIncentive, adminSetIncentive, adminUpdateVenue, getVenue, isAdmin, type GroupFit, type Venue, type VenueEdit } from '@/lib/api';
+import { adminGetIncentive, adminGetSpin, adminSetIncentive, adminSetSpin, type SpinPrize, adminUpdateVenue, getVenue, isAdmin, type GroupFit, type Venue, type VenueEdit } from '@/lib/api';
 import { dayHoursText, parseDayHours, WEEK_DAYS } from '@/lib/format';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -90,8 +90,21 @@ export default function EditListing() {
     setFit(Object.fromEntries(FIT_ITEMS.flatMap((g) => g.items).map((i) => [i.key, fitValue(v, i.key)])));
   }
 
+  // Spin Day: on/off, the brewery's day, and its prizes, one per line: "label | weight | no prize".
+  const [spinOn, setSpinOn] = useState(false);
+  const [spinDow, setSpinDow] = useState(2);
+  const [spinText, setSpinText] = useState('');
+  const [spinBefore, setSpinBefore] = useState('');
+
   useEffect(() => {
     isAdmin().then(setAllowed);
+    adminGetSpin(id).then((sp) => {
+      const t = (sp?.prizes ?? []).map((p) => [p.label, p.weight ?? 1, p.no_prize ? 'no prize' : ''].filter((x) => x !== '').join(' | ')).join('\n');
+      setSpinOn(!!sp?.active);
+      setSpinDow(sp?.spin_dow ?? 2);
+      setSpinText(t);
+      setSpinBefore(JSON.stringify([!!sp?.active, sp?.spin_dow ?? 2, t]));
+    }).catch(() => {});
     getVenue(id).then(load).catch((e) => Alert.alert('Couldn’t open it', e instanceof Error ? e.message : String(e)));
     adminGetIncentive(id).then((i) => {
       const v = i?.active ? { title: i.title, details: i.details ?? '', days: String(i.redeem_days) } : { title: '', details: '', days: '30' };
@@ -103,6 +116,13 @@ export default function EditListing() {
   const incDays = Number(inc.days);
   const badIncDays = inc.title.trim() !== '' && !(Number.isInteger(incDays) && incDays >= 1 && incDays <= 365);
   const incChanged = inc.title.trim() !== incBefore.title || inc.details.trim() !== incBefore.details || inc.days.trim() !== incBefore.days;
+
+  const spinPrizes: SpinPrize[] = spinText.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [label, w, flag] = l.split('|').map((x) => x.trim());
+    return { label, weight: Number(w) > 0 ? Number(w) : 1, ...(/^no/i.test(flag ?? '') ? { no_prize: true } : {}) };
+  });
+  const spinChanged = JSON.stringify([spinOn, spinDow, spinText]) !== spinBefore;
+  const badSpin = spinOn && (spinPrizes.length < 3 || spinPrizes.length > 8 || spinPrizes.some((p) => !p.label));
 
   const badDays = useMemo(() => WEEK_DAYS.filter(([k]) => parseDayHours(days[k] ?? '') === null).map(([, d]) => d), [days]);
 
@@ -127,11 +147,12 @@ export default function EditListing() {
 
   async function save() {
     const edit = changes();
-    if (!Object.keys(edit).length && !incChanged) return router.back();
+    if (!Object.keys(edit).length && !incChanged && !spinChanged) return router.back();
     setBusy(true);
     try {
       if (Object.keys(edit).length) await adminUpdateVenue(id, edit);
       if (incChanged) await adminSetIncentive(id, inc.title.trim(), inc.details.trim(), incDays || 30);
+      if (spinChanged) await adminSetSpin(id, spinOn, spinDow, spinPrizes.length >= 3 ? spinPrizes : null);
       router.back();
     } catch (e) {
       Alert.alert('Couldn’t save', e instanceof Error ? e.message : String(e));
@@ -236,7 +257,23 @@ export default function EditListing() {
       ))}
       {badIncDays && <ThemedText themeColor="amberInk" type="small">Days must be a number from 1 to 365.</ThemedText>}
 
-      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || badDays.length > 0 || badIncDays} />
+      <Heading>Spin Day</Heading>
+      <ThemedText themeColor="textSecondary" type="small">
+        One free spin of a prize wheel for anyone at the brewery on its spin day. The brewery picks the day and the prizes.
+      </ThemedText>
+      {chips([['on', 'On'], ['off', 'Off']], spinOn ? 'on' : 'off', (v: string) => setSpinOn(v === 'on'), 'Spin Day')}
+      {spinOn && (
+        <>
+          {chips(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => [String(i), d] as [string, string]), String(spinDow), (v: string) => setSpinDow(Number(v)), 'Spin day')}
+          <ThemedText type="small" nativeID="lbl-spin">Prizes, one per line: name | how likely (1–10) | “no prize” for a miss</ThemedText>
+          <TextInput accessibilityLabelledBy="lbl-spin" style={[input, { minHeight: 150, textAlignVertical: 'top' }, badSpin && { borderColor: theme.amberInk }]}
+            multiline value={spinText} onChangeText={setSpinText} autoCorrect={false}
+            placeholder={'$1 off | 4\nFree sticker | 4\nNext time! | 5 | no prize'} placeholderTextColor={theme.textSecondary} />
+          {badSpin && <ThemedText themeColor="amberInk" type="small">The wheel needs 3 to 8 prizes.</ThemedText>}
+        </>
+      )}
+
+      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || badDays.length > 0 || badIncDays || badSpin} />
     </Screen>
   );
 }

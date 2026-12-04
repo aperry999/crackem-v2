@@ -5,7 +5,7 @@ import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
-import { ASKABLE, checkIn, incentiveStatus, isAdmin, type Incentive, venueProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { ASKABLE, checkIn, incentiveStatus, isAdmin, spinStatus, type SpinStatus, type Incentive, venueProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
@@ -46,6 +46,7 @@ export default function VenueScreen() {
   const [mine, setMine] = useState<string[]>([]);
   const [admin, setAdmin] = useState(false);
   const [incentive, setIncentive] = useState<Incentive | null>(null);
+  const [spin, setSpin] = useState<SpinStatus | null>(null);
   // On focus, so the page shows staff edits after Edit listing.
   useFocusEffect(useCallback(() => {
     setLoadError(null);
@@ -58,6 +59,7 @@ export default function VenueScreen() {
     if (session) myCheckins(id).then(setMine).catch(() => {});
     if (session) isAdmin().then(setAdmin);
     incentiveStatus([id]).then((m) => setIncentive(m.get(id) ?? null)).catch(() => {});
+    spinStatus(id).then(setSpin).catch(() => setSpin(null));
   }, [id, session]));
 
   async function onCheckIn() {
@@ -136,6 +138,14 @@ export default function VenueScreen() {
         )}
       </View>
       {incentive && <IncentiveButton inc={incentive} venueName={venue.name} signedIn={!!session} />}
+      {spin && (
+        <Button
+          kind={spin.can_spin ? 'primary' : 'quiet'}
+          label={spin.result
+            ? (spin.result.is_prize ? `🎡 You won ${spin.result.label}` : '🎡 You spun today')
+            : spin.can_spin ? `🎡 ${spin.day_name} Spin Day: spin the wheel` : `🎡 Spin Day is ${spin.day_name}s`}
+          onPress={() => router.push({ pathname: '/spin', params: { venueId: id, venue: venue.name } })} />
+      )}
       {(venue.menu_url || venue.taps_url) && (
         <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
           {venue.taps_url && <LinkChip label="What’s on tap" url={venue.taps_url} />}

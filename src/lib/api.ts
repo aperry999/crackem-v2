@@ -149,6 +149,28 @@ export async function yearInReview(year?: number) {
   return unwrap(await supabase.rpc('year_in_review', year ? { p_year: year } : {})) as YearReview | null;
 }
 
+export type SpinResult = { id: number; prize_index: number; label: string; details: string | null; is_prize: boolean; redeemed_at?: string | null };
+export type SpinStatus = { day_name: string; is_day: boolean; can_spin: boolean; prizes: string[]; result: SpinResult | null };
+export type SpinPrize = { label: string; weight: number; details?: string; no_prize?: boolean };
+
+/** Spin Day on a brewery page: null when the brewery has no wheel (or the feature is off). */
+export async function spinStatus(venueId: string) {
+  return unwrap(await supabase.rpc('spin_status', { p_venue: venueId })) as SpinStatus | null;
+}
+export async function spinWheel(venueId: string, at: { lat: number; lon: number; mocked?: boolean }) {
+  return unwrap(await supabase.rpc('spin_wheel', { p_venue: venueId, p_lat: at.lat, p_lon: at.lon, p_mocked: !!at.mocked })) as
+    ({ ok: true } & SpinResult) | { ok: false; reason: 'off' | 'not_today' | 'too_far' | 'mock_location' | 'already_spun' };
+}
+export async function redeemSpin(resultId: number) {
+  return unwrap(await supabase.rpc('redeem_spin', { p_result: resultId })) as { ok: boolean; reason?: string; redeemed_at?: string };
+}
+export async function adminGetSpin(venueId: string) {
+  return unwrap(await supabase.rpc('admin_get_spin', { p_venue: venueId })) as { active: boolean; spin_dow: number; prizes: SpinPrize[] } | null;
+}
+export async function adminSetSpin(venueId: string, active: boolean, dow: number, prizes: SpinPrize[] | null) {
+  return unwrap(await supabase.rpc('admin_set_spin', { p_venue: venueId, p_active: active, p_dow: dow, p_prizes: prizes }));
+}
+
 export async function flagOn(key: string) {
   return unwrap(await supabase.rpc('flag_on', { p_key: key })) as boolean;
 }
