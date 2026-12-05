@@ -16,7 +16,7 @@ const YES_NO: Opt[] = [['yes', 'Yes'], ['no', 'No'], ['unknown', 'Not sure']];
 const FIT_ITEMS: { group: string; items: { key: keyof GroupFit; label: string; opts: Opt[] }[] }[] = [
   {
     group: 'Food', items: [
-      { key: 'kitchen', label: 'Kitchen', opts: [['yes', 'Own kitchen'], ['food_hall', 'In a food hall'], ['no', 'No'], ['unknown', 'Not sure']] },
+      { key: 'kitchen', label: 'Kitchen', opts: [['yes', 'Own kitchen'], ['food_hall', 'In a food hall'], ['food_yes', 'Yes'], ['no', 'No'], ['unknown', 'Not sure']] },
       { key: 'food_trucks', label: 'Food trucks', opts: [['regular', 'Regular'], ['occasional', 'Sometimes'], ['none', 'None'], ['unknown', 'Not sure']] },
     ],
   },
@@ -61,6 +61,7 @@ function fitValue(v: Venue, key: keyof GroupFit) {
   const f = v.group_fit?.[key];
   if (!f) return 'unknown';
   if (key === 'kitchen' && f.value === 'yes' && f.types?.includes('food_hall')) return 'food_hall';
+  if (key === 'kitchen' && f.value === 'yes' && f.types?.includes('food_yes')) return 'food_yes';
   return key === 'kids' && f.value === 'welcome' && f.until ? `until ${f.until}` : f.value;
 }
 
