@@ -77,3 +77,27 @@ export function parseTriviaSheet(text: string): { rows: TriviaRow[]; skipped: nu
   });
   return { rows, skipped, problems };
 }
+
+/** True when the pasted rows are from the Themes tab (Week of, Theme, Description). */
+export function isThemeSheet(text: string) {
+  const head = text.split('\n')[0].toLowerCase();
+  return head.includes('theme') && !head.includes('question');
+}
+
+export function parseThemeSheet(text: string): { rows: { week_of: string; theme: string; description?: string }[]; problems: string[] } {
+  const sep = text.split('\n')[0].includes('\t') ? '\t' : ',';
+  const all = split(text, sep);
+  const head = (all[0] ?? []).map((h) => h.trim().toLowerCase());
+  const wk = head.findIndex((h) => h.startsWith('week')), th = head.findIndex((h) => h.startsWith('theme')),
+    ds = head.findIndex((h) => h.startsWith('description'));
+  if (wk < 0 || th < 0) return { rows: [], problems: ['Include the header row: Week of, Theme, Description.'] };
+  const rows: { week_of: string; theme: string; description?: string }[] = [];
+  const problems: string[] = [];
+  all.slice(1).forEach((r, i) => {
+    const week = isoDate(r[wk] ?? '');
+    if (!week) { problems.push(`Row ${i + 2}: no week`); return; }
+    if (new Date(week + 'T12:00:00').getDay() !== 1) { problems.push(`Row ${i + 2}: ${week} isn’t a Monday`); return; }
+    rows.push({ week_of: week, theme: tidy(r[th]), description: ds >= 0 ? tidy(r[ds]) || undefined : undefined });
+  });
+  return { rows, problems };
+}

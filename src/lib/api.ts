@@ -482,7 +482,9 @@ export type TriviaStatus = {
   week_of: string; city: string; checked_in: boolean; played_today: boolean; has_pool: boolean;
   my_best: number | null; players: number; score: number | null; city_rank: number | null; city_ranked: number;
   prize: string | null; needs_name: boolean; champ: { week_of: string; city: string } | null;
+  theme?: TriviaTheme | null; upcoming?: TriviaTheme[];
 };
+export type TriviaTheme = { week_of: string; theme: string; description: string | null };
 export type TriviaQuestion =
   | { done: true }
   | { done: false; n: number; category: string; question: string; options: string[]; ms_left: number };
@@ -529,4 +531,7 @@ export async function triviaLoadQuestions(rows: { week_of: string; category: str
   return unwrap(await supabase.rpc('trivia_load_questions', { p_rows: rows })) as { loaded: number; weeks: Record<string, number> | null };
 }
 /** Public TV board for a brewery (no login). */
+export async function triviaLoadThemes(rows: { week_of: string; theme: string; description?: string }[]) {
+  return unwrap(await supabase.rpc('trivia_load_themes', { p_rows: rows })) as { loaded: number };
+}
 export const triviaTvUrl = (venueId: string) => `https://crackem-support.pages.dev/tv/?v=${encodeURIComponent(venueId)}`;

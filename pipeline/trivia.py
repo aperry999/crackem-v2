@@ -4,6 +4,8 @@
   load <file.csv>      Load question-bank rows (the Sheet's columns: Week of, Category, Question,
                        Correct answer, Wrong answer 1-3, Difficulty, Status, Notes). Only Live rows
                        go in; Retired rows come out of the pool. Run Sunday night for Monday's pool.
+  themes <file.csv>    Load the Themes tab (Week of, Theme, Description). Week of must be a Monday;
+                       a blank Theme clears that week.
   check [N]            Email aperry@crackem.beer if next week or the week after has fewer than N
                        (default 20) Live questions loaded. Run after the Sunday load.
   report [YYYY-MM-DD]  Write last week's (or the given week's) standings and the non-partner
@@ -95,6 +97,37 @@ def load(path, dry):
     return 0
 
 
+def load_themes(path):
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        print("empty file")
+        return 1
+    head = [h.strip().lower() for h in rows[0]]
+    ix = lambda name: next((i for i, h in enumerate(head) if h.startswith(name)), -1)
+    wk, th, ds = ix("week"), ix("theme"), ix("description")
+    if wk < 0 or th < 0:
+        raise SystemExit("missing columns: need Week of and Theme")
+    out, problems = [], []
+    for n, r in enumerate(rows[1:], start=2):
+        r += [""] * (len(head) - len(r))
+        if not any(c.strip() for c in r):
+            continue
+        week = iso(r[wk])
+        if not week:
+            problems.append(f"row {n}: no week")
+        elif dt.date.fromisoformat(week).weekday() != 0:
+            problems.append(f"row {n}: {week} isn't a Monday")
+        else:
+            out.append({"week_of": week, "theme": tidy(r[th]), "description": tidy(r[ds]) if ds >= 0 else ""})
+    for p in problems:
+        print("skip", p, file=sys.stderr)
+    print(f"{len(out)} theme rows, {len(problems)} with problems")
+    if out:
+        print(json.dumps(rpc("trivia_load_themes", {"p_rows": out})))
+    return 2 if problems else 0
+
+
 ALERT_TO = "aperry@crackem.beer"
 ALERT_FROM = {"email": "alerts@whatscrackin.us", "name": "Crackem alerts"}
 SHEET = "https://docs.google.com/spreadsheets/d/1cCeUO04onWOpSpEOCvyyF1UA2cuQtdrmRpgJmkRhrXs/edit"
@@ -173,11 +206,13 @@ def report(week, out_dir):
 
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if not x.startswith("--")]
-    if not a or a[0] not in ("load", "check", "report"):
+    if not a or a[0] not in ("load", "themes", "check", "report"):
         print(__doc__)
         sys.exit(1)
     if a[0] == "load":
         sys.exit(load(a[1], "--dry-run" in sys.argv))
+    if a[0] == "themes":
+        sys.exit(load_themes(a[1]))
     if a[0] == "check":
         sys.exit(check(int(a[1]) if len(a) > 1 else 20))
     sys.exit(report(a[1] if len(a) > 1 else None, os.environ.get("TRIVIA_OUT", "/mnt/project-files/trivia")))

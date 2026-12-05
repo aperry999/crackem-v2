@@ -26,6 +26,22 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(problems, ["row 5: repeated answer"])
 
 
+class ThemesTest(unittest.TestCase):
+    def test_parses_and_flags_non_mondays(self):
+        sent = {}
+        trivia.rpc = lambda name, body: sent.update({name: body}) or {"loaded": len(body["p_rows"])}
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
+            f.write("Week of,Theme,Description\n1/4/2027,The Office,Dunder Mifflin week\n2027-01-05,Oops,\n,,\n2027-01-11,,\n")
+        try:
+            rc = trivia.load_themes(f.name)
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(rc, 2)
+        self.assertEqual(sent["trivia_load_themes"]["p_rows"], [
+            {"week_of": "2027-01-04", "theme": "The Office", "description": "Dunder Mifflin week"},
+            {"week_of": "2027-01-11", "theme": "", "description": ""}])
+
+
 class CheckTest(unittest.TestCase):
     def test_weeks_from_sunday_and_monday(self):
         import datetime as dt
