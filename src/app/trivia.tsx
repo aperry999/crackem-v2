@@ -1,0 +1,244 @@
+// Anytime Trivia round: 10 questions, 15 seconds each. The server times every question and keeps
+// the answers, so this screen only shows what it's handed and reports the tap.
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, Switch, TextInput, View } from 'react-native';
+import Animated, { FadeIn, Easing, useAnimatedStyle, useSharedValue, withTiming, cancelAnimation } from 'react-native-reanimated';
+
+import { ThemedText } from '@/components/themed-text';
+import { Button, Eyebrow, Screen, Title } from '@/components/ui';
+import {
+  triviaAnswer, triviaNext, triviaResult, triviaSetName, triviaStart, triviaStatus,
+  type TriviaResult, type TriviaStatus,
+} from '@/lib/api';
+import { feedback } from '@/lib/feedback';
+import { currentFix } from '@/lib/use-location';
+import { useTheme } from '@/hooks/use-theme';
+
+type Q = { n: number; category: string; question: string; options: string[]; ms_left: number };
+type Reveal = { choice: number | null; right: number; points: number };
+
+const FAIL: Record<string, [string, string]> = {
+  not_checked_in: ['Check in first', 'Trivia opens once you’re checked in at this brewery.'],
+  too_far: ['You’re not at the brewery', 'Trivia only plays inside the taproom.'],
+  mock_location: ['Location looks off', 'Turn off any fake-location app and try again.'],
+  played_today: ['Played here today', 'Come back tomorrow, or play at another taproom today.'],
+  no_questions: ['No questions yet', 'This week’s questions aren’t in yet.'],
+  off: ['Trivia isn’t on', 'Trivia isn’t available yet.'],
+  signed_out: ['Sign in first', 'Sign in on the You tab to play.'],
+};
+
+export default function TriviaRound() {
+  const { venueId, venue } = useLocalSearchParams<{ venueId: string; venue: string }>();
+  const theme = useTheme();
+  const [st, setSt] = useState<TriviaStatus | null | undefined>(undefined);
+  const [round, setRound] = useState<number | null>(null);
+  const [q, setQ] = useState<Q | null>(null);
+  const [dots, setDots] = useState<(boolean | null)[]>(Array(10).fill(null));
+  const [score, setScore] = useState(0);
+  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const [result, setResult] = useState<TriviaResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState('');
+  const [hidden, setHidden] = useState(false);
+  const bar = useSharedValue(1);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const answered = useRef(false);
+  const [low, setLow] = useState(false);
+  const [secs, setSecs] = useState(15);
+
+  useEffect(() => {
+    triviaStatus(venueId).then(setSt).catch(() => setSt(null));
+    return () => { if (timer.current) clearTimeout(timer.current); };
+  }, [venueId]);
+
+  // Countdown display for the current question.
+  useEffect(() => {
+    if (!q || reveal) return;
+    const end = Date.now() + q.ms_left;
+    const tick = setInterval(() => {
+      const left = Math.max(0, end - Date.now());
+      setSecs(Math.ceil(left / 1000));
+      setLow(left < 5000);
+      if (left <= 0) { clearInterval(tick); answer(null); }
+    }, 100);
+    return () => clearInterval(tick);
+  }, [q, reveal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const barStyle = useAnimatedStyle(() => ({ width: `${bar.value * 100}%` }));
+
+  async function start() {
+    setBusy(true);
+    try {
+      if (st?.needs_name) await triviaSetName(hidden ? null : name.trim(), hidden);
+      const r = await triviaStart(venueId, await currentFix());
+      if (!r.ok) {
+        const [t, b] = FAIL[r.reason] ?? FAIL.off;
+        Alert.alert(t, b);
+        return;
+      }
+      setRound(r.round);
+      await next(r.round);
+    } catch (e) {
+      Alert.alert('Couldn’t start', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function next(rid: number) {
+    const nq = await triviaNext(rid);
+    if (nq.done) {
+      setQ(null);
+      const res = await triviaResult(rid);
+      setResult(res);
+      feedback(res.new_best ? 'win' : 'tap');
+      return;
+    }
+    answered.current = false;
+    setReveal(null);
+    setQ(nq);
+    setSecs(Math.ceil(nq.ms_left / 1000));
+    bar.value = nq.ms_left / 15000;
+    bar.value = withTiming(0, { duration: nq.ms_left, easing: Easing.linear });
+  }
+
+  async function answer(choice: number | null) {
+    if (!q || !round || answered.current) return;
+    answered.current = true;
+    cancelAnimation(bar);
+    try {
+      const r = await triviaAnswer(round, q.n, choice);
+      setReveal({ choice, right: r.right_index, points: r.points });
+      setScore(r.score);
+      setDots((d) => d.map((x, i) => (i === q.n - 1 ? r.points > 0 : x)));
+      feedback(r.points > 0 ? 'repeat' : 'tap');
+      timer.current = setTimeout(() => next(round).catch(() => {}), 1400);
+    } catch (e) {
+      answered.current = false;
+      Alert.alert('Connection problem', 'Your answer didn’t go through. Tap it again.');
+    }
+  }
+
+  if (st === undefined) return <Screen tabs={false}><ActivityIndicator color={theme.amber} /></Screen>;
+  if (!st) {
+    return (
+      <Screen tabs={false}>
+        <ThemedText>Trivia isn’t on here right now.</ThemedText>
+        <Button kind="quiet" label="Back" onPress={() => router.back()} />
+      </Screen>
+    );
+  }
+
+  // Results -------------------------------------------------------------------------------------
+  if (result) {
+    const change = result.city_rank && result.city_rank_before ? result.city_rank_before - result.city_rank : null;
+    const stat = (big: string, small: string) => (
+      <View style={{ flex: 1, backgroundColor: theme.backgroundSelected, borderRadius: 12, padding: 10 }}>
+        <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800 }}>{big}</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">{small}</ThemedText>
+      </View>
+    );
+    return (
+      <Screen tabs={false}>
+        <Animated.View entering={FadeIn} style={{ alignItems: 'center', gap: 4, paddingVertical: 12 }}>
+          <ThemedText themeColor="textSecondary">Round complete at {venue}</ThemedText>
+          <ThemedText style={{ fontSize: 64, lineHeight: 72, fontWeight: 800, color: theme.amberInk, fontVariant: ['tabular-nums'] }}>
+            {result.score}
+          </ThemedText>
+          <ThemedText style={{ fontWeight: 700 }}>
+            {result.correct} of 10 right{result.new_best ? ' · new best this week' : ''}
+          </ThemedText>
+        </Animated.View>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {stat(`#${result.here_rank}`, `of ${result.here_players} here`)}
+          {stat(result.city_rank ? `#${result.city_rank}` : '–', result.city_rank ? `in ${result.city}` : 'ranked at 5 players')}
+          {stat(change == null ? '–' : change > 0 ? `▲ ${change}` : change < 0 ? `▼ ${-change}` : '–', 'rank change')}
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          Only your best round of the week at each taproom counts. The brewery’s score is the average of its top ten players.
+        </ThemedText>
+        <Button label="See leaderboards" onPress={() => router.replace({ pathname: '/trivia-board', params: { venueId, venue } })} />
+        <Button kind="quiet" label="Done" onPress={() => router.back()} />
+      </Screen>
+    );
+  }
+
+  // A question ----------------------------------------------------------------------------------
+  if (q) {
+    return (
+      <Screen tabs={false}>
+        <View style={{ flexDirection: 'row', gap: 5 }}>
+          {dots.map((d, i) => (
+            <View key={i} style={{ flex: 1, height: 6, borderRadius: 9,
+              backgroundColor: d === true ? theme.open : d === false ? theme.closed : i === q.n - 1 ? theme.amber : theme.line }} />
+          ))}
+        </View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ backgroundColor: theme.backgroundSelected, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 3 }}>
+            <ThemedText type="smallBold">{q.category}</ThemedText>
+          </View>
+          <ThemedText type="small" themeColor="textSecondary">Question {q.n} of 10{reveal ? '' : ` · ${secs}s`}</ThemedText>
+        </View>
+        <View style={{ height: 10, backgroundColor: theme.backgroundSelected, borderRadius: 99, overflow: 'hidden' }}>
+          <Animated.View style={[{ height: '100%', backgroundColor: low ? theme.closed : theme.amber }, barStyle]} />
+        </View>
+        <ThemedText style={{ fontSize: 21, lineHeight: 27, fontWeight: 800 }}>{q.question}</ThemedText>
+        <View style={{ gap: 10 }}>
+          {q.options.map((o, i) => {
+            const right = reveal && i === reveal.right;
+            const wrong = reveal && i === reveal.choice && i !== reveal.right;
+            return (
+              <Pressable key={i} accessibilityRole="button" disabled={!!reveal} onPress={() => answer(i)}
+                style={({ pressed }) => ({
+                  borderWidth: 2, borderRadius: 14, padding: 14, minHeight: 56, justifyContent: 'center',
+                  borderColor: right ? theme.open : wrong ? theme.closed : pressed ? theme.amber : theme.line,
+                  backgroundColor: right ? theme.open + '22' : wrong ? theme.closed + '1f' : theme.backgroundElement,
+                })}>
+                <ThemedText style={{ fontSize: 17, fontWeight: 600 }}>{o}</ThemedText>
+              </Pressable>
+            );
+          })}
+        </View>
+        <ThemedText accessibilityLiveRegion="polite" style={{ textAlign: 'center', fontSize: 26, lineHeight: 32, fontWeight: 800, minHeight: 34 }}>
+          {reveal ? (reveal.points > 0 ? `+${reveal.points}` : reveal.choice === null ? 'Time’s up' : 'No points') : ''}
+        </ThemedText>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <ThemedText themeColor="textSecondary">Score</ThemedText>
+          <ThemedText style={{ fontWeight: 800 }}>{score}</ThemedText>
+        </View>
+      </Screen>
+    );
+  }
+
+  // Before the round ----------------------------------------------------------------------------
+  const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, fontSize: 17, color: theme.text, backgroundColor: theme.backgroundElement };
+  const nameOk = !st.needs_name || hidden || name.trim().length >= 2;
+  return (
+    <Screen tabs={false}>
+      <View style={{ gap: 4 }}>
+        <Eyebrow>ANYTIME TRIVIA</Eyebrow>
+        <Title>{venue}</Title>
+      </View>
+      <ThemedText>
+        10 questions, 15 seconds each. 100 points for a right answer, up to 50 more for speed. Once you start,
+        the round counts, so don’t leave halfway.
+      </ThemedText>
+      {st.needs_name && (
+        <View style={{ gap: 8 }}>
+          <ThemedText type="smallBold" nativeID="lbl-name">Your name on the leaderboard</ThemedText>
+          <TextInput accessibilityLabelledBy="lbl-name" style={[input, hidden && { opacity: 0.5 }]} editable={!hidden}
+            value={name} onChangeText={setName} placeholder="First and last name" placeholderTextColor={theme.textSecondary}
+            autoCapitalize="words" maxLength={40} />
+          <ThemedText type="small" themeColor="textSecondary">Shown as first name and last initial, like “Ana R.”</ThemedText>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
+            <ThemedText nativeID="lbl-hide">Don’t show my name</ThemedText>
+            <Switch accessibilityLabelledBy="lbl-hide" value={hidden} onValueChange={setHidden} trackColor={{ true: theme.amber }} />
+          </View>
+        </View>
+      )}
+      <Button label={busy ? 'Starting…' : 'Start'} onPress={start} disabled={busy || !nameOk || st.played_today} />
+      <Button kind="quiet" label="Back" onPress={() => router.back()} />
+    </Screen>
+  );
+}

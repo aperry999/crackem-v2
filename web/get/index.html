@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get Crackem</title>
+<style>
+  :root { --bg: #fafaf7; --ink: #1d1d1b; --muted: #6b6b66; --amber: #c77d16; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151514; --ink: #f1f0ec; --muted: #a3a29c; --amber: #f2a33a; } }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 420px; margin: 56px auto; padding: 0 16px; text-align: center; }
+  a.b { display: block; margin: 12px 0; padding: 14px; border-radius: 12px; background: var(--amber); color: #fff; font-weight: 700; text-decoration: none; }
+  p { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Get Crackem</h1>
+  <p>Check in at the brewery, then tap Play on its page.</p>
+  <a class="b" href="https://apps.apple.com/app/id1475988189">App Store (iPhone, iPad)</a>
+  <a class="b" href="https://play.google.com/store/apps/details?id=com.revioxapp.revioxapp">Google Play (Android)</a>
+</main>
+<script>
+const ua = navigator.userAgent;
+if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) location.replace('https://apps.apple.com/app/id1475988189');
+else if (/Android/.test(ua)) location.replace('https://play.google.com/store/apps/details?id=com.revioxapp.revioxapp');
+</script>
+</body>
+</html>

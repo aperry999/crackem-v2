@@ -33,6 +33,9 @@ export default function RootLayout() {
         <Stack.Screen name="checking-in" options={{ presentation: 'modal' }} />
         <Stack.Screen name="checked-in" options={{ presentation: 'modal' }} />
         <Stack.Screen name="splash-admin" />
+        <Stack.Screen name="trivia-admin" />
+        <Stack.Screen name="trivia" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="trivia-board" />
       </Stack>
       <SplashOverlay />
     </ThemeProvider>

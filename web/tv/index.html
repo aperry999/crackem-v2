@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Crackem Trivia</title>
+<style>
+  :root { --bg: #14110d; --card: #201b15; --ink: #f6efe4; --muted: #b8ab97; --line: #3a3127; --amber: #f2a33a; --gold: #ffd36b; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 2.2vh/1.35 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { min-height: 100%; display: grid; grid-template-columns: 1.6fr 1fr; gap: 4vh; padding: 5vh 5vw; }
+  .eyebrow { color: var(--amber); font-weight: 800; letter-spacing: .12em; font-size: 2vh; }
+  h1 { font-size: 6vh; line-height: 1.05; margin: .6vh 0 3vh; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 2vw; padding: 1.25vh 1.5vw; border-bottom: 1px solid var(--line); font-size: 3.4vh; }
+  li .r { width: 2.5em; color: var(--muted); font-weight: 800; font-variant-numeric: tabular-nums; }
+  li .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li .s { font-weight: 800; font-variant-numeric: tabular-nums; }
+  li:first-child { background: rgba(242,163,58,.14); border-radius: 1.2vh; }
+  li:first-child .r { color: var(--gold); }
+  .side { display: flex; flex-direction: column; gap: 2.5vh; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 2vh; padding: 2.8vh; }
+  .big { font-size: 7vh; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .qr { background: #fff; padding: 1.6vh; border-radius: 1.6vh; width: max-content; }
+  .qr img { width: 22vh !important; height: 22vh !important; display: block; }
+  .empty { font-size: 3.4vh; color: var(--muted); padding: 2vh 0; }
+  @media (max-aspect-ratio: 1/1) { main { grid-template-columns: 1fr; } body { font-size: 1.8vh; } }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="eyebrow" id="week">ANYTIME TRIVIA</div>
+    <h1 id="venue">Loading…</h1>
+    <ol id="top"></ol>
+  </section>
+  <aside class="side">
+    <div class="card"><div class="muted" id="cityl">City rank</div><div class="big" id="rank">–</div><div class="muted" id="ranks"></div></div>
+    <div class="card" id="prizebox" hidden><div class="muted">This week’s top player wins</div><div style="font-size:3.2vh;font-weight:800" id="prize"></div></div>
+    <div class="card">
+      <div style="font-size:3vh;font-weight:800;margin-bottom:1.6vh">Play on your phone</div>
+      <div class="qr"><img src="qr-get.svg" alt="QR code to get the Crackem app"></div>
+      <div class="muted" style="margin-top:1.4vh">Get Crackem, check in here, tap Play. 10 questions, 15 seconds each.</div>
+    </div>
+  </aside>
+</main>
+<script>
+const SB = 'https://dxdeqsoixtrbxyyhefdg.supabase.co';
+const KEY = 'sb_publishable_cakFUqdutMamBh8wTmp1jg_6CV91ro_';
+const venue = new URLSearchParams(location.search).get('v') || '';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function load() {
+  if (!venue) { $('venue').textContent = 'Add ?v= and the brewery’s id to the link.'; return; }
+  let t;
+  try {
+    const r = await fetch(SB + '/rest/v1/rpc/trivia_tv', { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_venue: venue }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    t = await r.json();
+  } catch (e) { return; } // keep what's on screen; try again next minute
+  if (!t) { $('venue').textContent = 'This board isn’t available.'; return; }
+  document.title = t.venue + ' · Crackem Trivia';
+  $('venue').textContent = t.venue;
+  const d = new Date(t.week_of + 'T12:00:00');
+  $('week').textContent = 'ANYTIME TRIVIA · WEEK OF ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase();
+  $('top').innerHTML = t.top.length
+    ? t.top.map((p, i) => '<li><span class="r">' + (i + 1) + '</span><span class="n">' + esc(p.name) + '</span><span class="s">' + p.best + '</span></li>').join('')
+    : '<div class="empty">No one has played here this week yet. Be the first.</div>';
+  $('cityl').textContent = 'Rank in ' + t.city;
+  $('rank').textContent = t.city_rank ? '#' + t.city_rank : '–';
+  $('ranks').textContent = t.city_rank
+    ? t.players + ' players · score ' + t.score
+    : t.players + (t.players === 1 ? ' player' : ' players') + ' · ranked at 5 players';
+  $('prizebox').hidden = !t.prize;
+  $('prize').textContent = t.prize || '';
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

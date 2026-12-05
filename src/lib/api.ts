@@ -476,3 +476,57 @@ export async function newBadges() {
 export async function markBadgesSeen() {
   unwrap(await supabase.rpc('mark_badges_seen'));
 }
+
+// Anytime Trivia ------------------------------------------------------------------------------
+export type TriviaStatus = {
+  week_of: string; city: string; checked_in: boolean; played_today: boolean; has_pool: boolean;
+  my_best: number | null; players: number; score: number | null; city_rank: number | null; city_ranked: number;
+  prize: string | null; needs_name: boolean; champ: { week_of: string; city: string } | null;
+};
+export type TriviaQuestion =
+  | { done: true }
+  | { done: false; n: number; category: string; question: string; options: string[]; ms_left: number };
+export type TriviaResult = {
+  score: number; correct: number; new_best: boolean; here_rank: number; here_players: number;
+  city_rank: number | null; city_rank_before: number | null; city: string;
+};
+export type TriviaStanding = { venue_id: string; name: string; score: number; players: number; rank: number | null; here: boolean };
+export type TriviaBoard = {
+  week_of: string; city: string; hidden: boolean;
+  top: { rank: number; best: number; name: string; me: boolean }[];
+  me: { rank: number; best: number } | null;
+  standings: TriviaStanding[];
+};
+
+/** The trivia card on a brewery page; null when trivia is off for this person. */
+export async function triviaStatus(venueId: string) {
+  return unwrap(await supabase.rpc('trivia_status', { p_venue: venueId })) as TriviaStatus | null;
+}
+export async function triviaStart(venueId: string, at: { lat: number; lon: number; mocked?: boolean }) {
+  return unwrap(await supabase.rpc('trivia_start', { p_venue: venueId, p_lat: at.lat, p_lon: at.lon, p_mocked: !!at.mocked })) as
+    { ok: true; round: number } | { ok: false; reason: 'signed_out' | 'off' | 'unknown' | 'mock_location' | 'not_checked_in' | 'too_far' | 'no_questions' | 'played_today' };
+}
+export async function triviaNext(round: number) {
+  return unwrap(await supabase.rpc('trivia_next', { p_round: round })) as TriviaQuestion;
+}
+export async function triviaAnswer(round: number, n: number, choice: number | null) {
+  return unwrap(await supabase.rpc('trivia_answer', { p_round: round, p_n: n, p_choice: choice })) as
+    { right_index: number; points: number; score: number };
+}
+export async function triviaResult(round: number) {
+  return unwrap(await supabase.rpc('trivia_result', { p_round: round })) as TriviaResult;
+}
+export async function triviaBoard(venueId: string) {
+  return unwrap(await supabase.rpc('trivia_board', { p_venue: venueId })) as TriviaBoard;
+}
+export async function triviaSetName(name: string | null, hidden: boolean) {
+  unwrap(await supabase.rpc('trivia_set_name', { p_name: name, p_hidden: hidden }));
+}
+export async function adminSetTriviaPrize(venueId: string, prize: string) {
+  unwrap(await supabase.rpc('admin_set_trivia_prize', { p_venue: venueId, p_prize: prize }));
+}
+export async function triviaLoadQuestions(rows: { week_of: string; category: string; question: string; correct: string; wrong: string[]; difficulty?: string; status?: 'Live' | 'Retired' }[]) {
+  return unwrap(await supabase.rpc('trivia_load_questions', { p_rows: rows })) as { loaded: number; weeks: Record<string, number> | null };
+}
+/** Public TV board for a brewery (no login). */
+export const triviaTvUrl = (venueId: string) => `https://crackem-support.pages.dev/tv/?v=${encodeURIComponent(venueId)}`;
