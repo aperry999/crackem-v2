@@ -457,3 +457,22 @@ export async function splashInfo() {
 export async function adminSetSplash(quotes: string[], message: string) {
   return unwrap(await supabase.rpc('admin_set_splash', { p_quotes: quotes, p_message: message })) as SplashInfo;
 }
+
+export type Badge = {
+  key: string; name: string; blurb: string; unit: string; levels: number[];
+  count: number; level: number; earned_at: string | null; level_at: string | null; new: boolean;
+};
+export type MyBadges = { title: string | null; breweries: number; earned: number; total: number; badges: Badge[] };
+export type NewBadge = { key: string; name: string; level: number; levels: number };
+
+/** Badges for the You tab and badges page; null while badges are switched off for this person. */
+export async function myBadges() {
+  return unwrap(await supabase.rpc('my_badges')) as MyBadges | null;
+}
+/** Badges earned in the last day and not shown yet; marks them shown. */
+export async function newBadges() {
+  return (unwrap(await supabase.rpc('new_badges')) as NewBadge[] | null) ?? [];
+}
+export async function markBadgesSeen() {
+  unwrap(await supabase.rpc('mark_badges_seen'));
+}

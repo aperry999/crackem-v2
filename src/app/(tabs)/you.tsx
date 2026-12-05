@@ -4,7 +4,8 @@ import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { breweriesSupported, deleteMyAccount, flagOn, isAdmin, placeTestVenue, sendCode, verifyCode, yearInReview, type YearReview } from '@/lib/api';
+import { breweriesSupported, deleteMyAccount, flagOn, isAdmin, myBadges, placeTestVenue, sendCode, verifyCode, yearInReview, type MyBadges, type YearReview } from '@/lib/api';
+import { BadgeCap } from '@/components/badge-cap';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { supabase } from '@/lib/supabase';
@@ -77,7 +78,9 @@ function Account({ email }: { email: string }) {
   const [plusOn, setPlusOn] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [year, setYear] = useState<YearReview | null>(null);
+  const [badges, setBadges] = useState<MyBadges | null>(null);
   useFocusEffect(useCallback(() => {
+    myBadges().then(setBadges).catch(() => {});
     isAdmin().then(setAdmin);
     yearInReview().then(setYear).catch(() => {});
     breweriesSupported().then(setSupported).catch(() => {});
@@ -90,6 +93,7 @@ function Account({ email }: { email: string }) {
         <ThemedText style={{ fontWeight: 700 }}>{supported === 1 ? 'brewery supported' : 'breweries supported'}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">Each brewery you check into counts once.</ThemedText>
       </Card>
+      {badges && <BadgesRow b={badges} />}
       {year && year.visits > 0 && <YearCard y={year} />}
       {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}
       {admin && <Button kind="quiet" label="Put my test brewery here" onPress={() => putTestBrewery()} />}
@@ -205,4 +209,28 @@ async function putTestBrewery() {
   } catch (e) {
     Alert.alert('Couldn’t place it', e instanceof Error ? e.message : String(e));
   }
+}
+
+/** Badge count with the three latest caps; opens the badges page. Shows your title too. */
+function BadgesRow({ b }: { b: MyBadges }) {
+  const theme = useTheme();
+  const latest = b.badges.filter((x) => x.level > 0)
+    .sort((x, y) => (y.level_at ?? '').localeCompare(x.level_at ?? '')).slice(0, 3);
+  const hasNew = b.badges.some((x) => x.new);
+  return (
+    <Card href="/badges" style={{ alignItems: 'center' }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        {b.title && <ThemedText type="smallBold" themeColor="amberInk">{b.title}</ThemedText>}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <ThemedText style={{ fontWeight: 700 }}>Badges · {b.earned} of {b.total}</ThemedText>
+          {hasNew && <View accessibilityLabel="new badge" style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: theme.brand }} />}
+        </View>
+        {b.earned === 0 && <ThemedText type="small" themeColor="textSecondary">See how to earn them</ThemedText>}
+      </View>
+      <View style={{ flexDirection: 'row' }}>
+        {latest.map((x, i) => <View key={x.key} style={{ marginLeft: i ? -12 : 0 }}><BadgeCap k={x.key} earned size={40} /></View>)}
+      </View>
+      <ThemedText themeColor="textSecondary" style={{ fontSize: 22 }}>›</ThemedText>
+    </Card>
+  );
 }

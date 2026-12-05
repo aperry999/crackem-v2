@@ -27,6 +27,7 @@ export default function RootLayout() {
         <Stack.Screen name="edit/[id]" />
         <Stack.Screen name="plus" />
         <Stack.Screen name="year" />
+        <Stack.Screen name="badges" />
         <Stack.Screen name="spin" options={{ gestureEnabled: false }} />
         <Stack.Screen name="redeem" options={{ gestureEnabled: false }} />
         <Stack.Screen name="checking-in" options={{ presentation: 'modal' }} />
