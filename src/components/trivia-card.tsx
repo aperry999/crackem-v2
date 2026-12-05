@@ -9,6 +9,8 @@ import { triviaTvUrl, type TriviaStatus } from '@/lib/api';
 import { useTheme } from '@/hooks/use-theme';
 
 const ordinal = (n: number) => `#${n}`;
+const weekLabel = (iso: string) =>
+  new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 export function TriviaCard({ t, venueId, venueName, signedIn }: {
   t: TriviaStatus; venueId: string; venueName: string; signedIn: boolean;
@@ -44,7 +46,10 @@ export function TriviaCard({ t, venueId, venueName, signedIn }: {
         </ThemedText>
       )}
       <View style={{ gap: 2 }}>
-        <ThemedText style={{ fontSize: 20, lineHeight: 26, fontWeight: 800 }}>This week’s trivia</ThemedText>
+        <ThemedText style={{ fontSize: 20, lineHeight: 26, fontWeight: 800 }}>
+          {t.theme ? `This week: ${t.theme.theme}` : 'This week’s trivia'}
+        </ThemedText>
+        {t.theme?.description ? <ThemedText type="small">{t.theme.description}</ThemedText> : null}
         <ThemedText type="small" themeColor="textSecondary">10 questions · 15 seconds each · one round here per day</ThemedText>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -52,6 +57,16 @@ export function TriviaCard({ t, venueId, venueName, signedIn }: {
         {stat(t.city_rank ? ordinal(t.city_rank) : '–', t.city_rank ? `in ${t.city}` : t.players < 5 ? 'ranked at 5 players' : 'city rank')}
         {stat(String(t.players), t.players === 1 ? 'player' : 'players')}
       </View>
+      {t.upcoming && t.upcoming.length > 0 && (
+        <View style={{ gap: 2 }}>
+          <ThemedText type="smallBold" themeColor="textSecondary">Coming up</ThemedText>
+          {t.upcoming.map((u) => (
+            <ThemedText key={u.week_of} type="small">
+              <ThemedText type="small" themeColor="textSecondary">Week of {weekLabel(u.week_of)} · </ThemedText>{u.theme}
+            </ThemedText>
+          ))}
+        </View>
+      )}
       {t.prize ? <ThemedText type="small">🎁 This week’s top player here wins: {t.prize}</ThemedText> : null}
       {action}
       <View style={{ flexDirection: 'row', gap: 8 }}>

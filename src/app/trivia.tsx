@@ -217,9 +217,10 @@ export default function TriviaRound() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>ANYTIME TRIVIA</Eyebrow>
+        <Eyebrow>{st.theme ? `ANYTIME TRIVIA · ${st.theme.theme.toUpperCase()} WEEK` : 'ANYTIME TRIVIA'}</Eyebrow>
         <Title>{venue}</Title>
       </View>
+      {st.theme?.description ? <ThemedText themeColor="textSecondary">{st.theme.description}</ThemedText> : null}
       <ThemedText>
         10 questions, 15 seconds each. 100 points for a right answer, up to 50 more for speed. Once you start,
         the round counts, so don’t leave halfway.
