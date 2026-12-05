@@ -5,13 +5,14 @@ import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
-import { ASKABLE, checkIn, incentiveStatus, isAdmin, spinStatus, type SpinStatus, type Incentive, venueProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { ASKABLE, checkIn, incentiveStatus, isAdmin, spinStatus, type SpinStatus, triviaStatus, type TriviaStatus, type Incentive, venueProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
 import { currentFix } from '@/lib/use-location';
 import { CHECKIN_FAIL } from '@/lib/checkin';
 import { IncentiveButton } from '@/components/incentive';
+import { TriviaCard } from '@/components/trivia-card';
 import { remindAt } from '@/lib/reminders';
 import { useSession } from '@/lib/use-session';
 import { useTheme } from '@/hooks/use-theme';
@@ -47,6 +48,7 @@ export default function VenueScreen() {
   const [admin, setAdmin] = useState(false);
   const [incentive, setIncentive] = useState<Incentive | null>(null);
   const [spin, setSpin] = useState<SpinStatus | null>(null);
+  const [trivia, setTrivia] = useState<TriviaStatus | null>(null);
   // On focus, so the page shows staff edits after Edit listing.
   useFocusEffect(useCallback(() => {
     setLoadError(null);
@@ -60,6 +62,7 @@ export default function VenueScreen() {
     if (session) isAdmin().then(setAdmin);
     incentiveStatus([id]).then((m) => setIncentive(m.get(id) ?? null)).catch(() => {});
     spinStatus(id).then(setSpin).catch(() => setSpin(null));
+    triviaStatus(id).then(setTrivia).catch(() => setTrivia(null));
   }, [id, session]));
 
   async function onCheckIn() {
@@ -146,6 +149,7 @@ export default function VenueScreen() {
             : spin.can_spin ? `🎡 ${spin.day_name} Spin Day: spin the wheel` : `🎡 Spin Day is ${spin.day_name}s`}
           onPress={() => router.push({ pathname: '/spin', params: { venueId: id, venue: venue.name } })} />
       )}
+      {trivia && <TriviaCard t={trivia} venueId={id} venueName={venue.name} signedIn={!!session} />}
       {(venue.menu_url || venue.taps_url) && (
         <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
           {venue.taps_url && <LinkChip label="What’s on tap" url={venue.taps_url} />}

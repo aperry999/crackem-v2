@@ -4,7 +4,7 @@ import { Alert, Pressable, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { adminGetIncentive, adminGetSpin, adminSetIncentive, adminSetSpin, type SpinPrize, adminUpdateVenue, getVenue, isAdmin, type GroupFit, type Venue, type VenueEdit } from '@/lib/api';
+import { adminGetIncentive, adminGetSpin, adminSetIncentive, adminSetSpin, adminSetTriviaPrize, triviaStatus, type SpinPrize, adminUpdateVenue, getVenue, isAdmin, type GroupFit, type Venue, type VenueEdit } from '@/lib/api';
 import { dayHoursText, parseDayHours, WEEK_DAYS } from '@/lib/format';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -103,7 +103,13 @@ export default function EditListing() {
   const [spinText, setSpinText] = useState('');
   const [spinBefore, setSpinBefore] = useState('');
 
+  // Trivia: an optional weekly prize for the top player here (never alcohol).
+  const [prize, setPrize] = useState('');
+  const [prizeBefore, setPrizeBefore] = useState('');
+  const [triviaOn, setTriviaOn] = useState(false);
+
   useEffect(() => {
+    triviaStatus(id).then((t) => { setTriviaOn(!!t); setPrize(t?.prize ?? ''); setPrizeBefore(t?.prize ?? ''); }).catch(() => {});
     isAdmin().then(setAllowed);
     adminGetSpin(id).then((sp) => {
       const t = (sp?.prizes ?? []).map((p) => [p.label, p.weight ?? 1, p.no_prize ? 'no prize' : ''].filter((x) => x !== '').join(' | ')).join('\n');
@@ -155,11 +161,12 @@ export default function EditListing() {
 
   async function save() {
     const edit = changes();
-    if (!Object.keys(edit).length && !incChanged && !spinChanged) return router.back();
+    if (!Object.keys(edit).length && !incChanged && !spinChanged && prize.trim() === prizeBefore) return router.back();
     setBusy(true);
     try {
       if (Object.keys(edit).length) await adminUpdateVenue(id, edit);
       if (incChanged) await adminSetIncentive(id, inc.title.trim(), inc.details.trim(), incDays || 30);
+      if (prize.trim() !== prizeBefore) await adminSetTriviaPrize(id, prize.trim());
       if (spinChanged) await adminSetSpin(id, spinOn, spinDow, spinPrizes.length >= 3 ? spinPrizes : null);
       router.back();
     } catch (e) {
@@ -295,6 +302,17 @@ export default function EditListing() {
         </View>
       ))}
       {badIncDays && <ThemedText themeColor="amberInk" type="small">Days must be a number from 1 to 365.</ThemedText>}
+
+      {triviaOn && (
+        <>
+          <Heading>Trivia prize</Heading>
+          <ThemedText themeColor="textSecondary" type="small">
+            Optional prize for this brewery’s top trivia player each week, like a T-shirt or a gift card. Not for alcohol.
+          </ThemedText>
+          <TextInput accessibilityLabel="Trivia prize" style={input} value={prize} onChangeText={setPrize} maxLength={120}
+            placeholder="e.g. Brewery T-shirt" placeholderTextColor={theme.textSecondary} />
+        </>
+      )}
 
       <Heading>Spin Day</Heading>
       <ThemedText themeColor="textSecondary" type="small">

@@ -1,0 +1,69 @@
+// Anytime Trivia on a brewery page: Play while checked in here, your best this week, the
+// brewery's city rank and how many have played. After a round: "Played here today".
+import { router } from 'expo-router';
+import { Share, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { Button, Card } from '@/components/ui';
+import { triviaTvUrl, type TriviaStatus } from '@/lib/api';
+import { useTheme } from '@/hooks/use-theme';
+
+const ordinal = (n: number) => `#${n}`;
+
+export function TriviaCard({ t, venueId, venueName, signedIn }: {
+  t: TriviaStatus; venueId: string; venueName: string; signedIn: boolean;
+}) {
+  const theme = useTheme();
+  const stat = (big: string, small: string) => (
+    <View style={{ flex: 1, backgroundColor: theme.backgroundSelected, borderRadius: 12, padding: 10 }}>
+      <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800, fontVariant: ['tabular-nums'] }}>{big}</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">{small}</ThemedText>
+    </View>
+  );
+  const open = (path: '/trivia' | '/trivia-board') =>
+    router.push({ pathname: path, params: { venueId, venue: venueName } });
+
+  let action;
+  if (!t.has_pool) action = <ThemedText type="small" themeColor="textSecondary">This week’s questions aren’t in yet.</ThemedText>;
+  else if (t.played_today) {
+    action = (
+      <>
+        <Button label="Played here today" disabled onPress={() => {}} />
+        <ThemedText type="small" themeColor="textSecondary">Come back tomorrow, or play at another taproom today.</ThemedText>
+      </>
+    );
+  } else if (!signedIn) action = <ThemedText type="small" themeColor="textSecondary">Sign in and check in here to play.</ThemedText>;
+  else if (!t.checked_in) action = <ThemedText type="small" themeColor="textSecondary">Check in here to play.</ThemedText>;
+  else action = <Button label="Play" onPress={() => open('/trivia')} />;
+
+  return (
+    <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+      {t.champ && (
+        <ThemedText style={{ fontWeight: 700, color: theme.amberInk }}>
+          🏆 Last week’s trivia champs in {t.champ.city}
+        </ThemedText>
+      )}
+      <View style={{ gap: 2 }}>
+        <ThemedText style={{ fontSize: 20, lineHeight: 26, fontWeight: 800 }}>This week’s trivia</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">10 questions · 15 seconds each · one round here per day</ThemedText>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {stat(t.my_best != null ? String(t.my_best) : '–', 'your best here')}
+        {stat(t.city_rank ? ordinal(t.city_rank) : '–', t.city_rank ? `in ${t.city}` : t.players < 5 ? 'ranked at 5 players' : 'city rank')}
+        {stat(String(t.players), t.players === 1 ? 'player' : 'players')}
+      </View>
+      {t.prize ? <ThemedText type="small">🎁 This week’s top player here wins: {t.prize}</ThemedText> : null}
+      {action}
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flex: 1 }}><Button kind="quiet" label="Leaderboards" onPress={() => open('/trivia-board')} /></View>
+        {t.champ && (
+          <View style={{ flex: 1 }}>
+            <Button kind="quiet" label="Share" onPress={() => Share.share({
+              message: `${venueName} won last week’s Crackem trivia in ${t.champ!.city}! ${triviaTvUrl(venueId)}`,
+            }).catch(() => {})} />
+          </View>
+        )}
+      </View>
+    </Card>
+  );
+}

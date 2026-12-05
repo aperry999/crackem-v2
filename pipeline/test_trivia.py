@@ -1,0 +1,30 @@
+import os
+import tempfile
+import unittest
+
+import trivia
+
+
+class ParseTest(unittest.TestCase):
+    def test_keeps_live_and_retired_tidies_numbers(self):
+        text = ("Week of,Category,Question,Correct answer,Wrong answer 1,Wrong answer 2,Wrong answer 3,Difficulty,Status,Notes\n"
+                "2026-12-07,History,Year?,1776.0,1812,1492,1865,Easy,Live,\n"
+                "12/7/2026,Beer,\"Say \"\"hi\"\"\",a,b,c,d,Easy,Retired,\n"
+                "2026-12-07,Beer,Draft,a,b,c,d,Easy,Draft,\n"
+                "2026-12-07,Beer,Dupe,a,A,c,d,Easy,Live,\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
+            f.write(text)
+        try:
+            rows, problems, skipped = trivia.parse(f.name)
+        finally:
+            os.unlink(f.name)
+        self.assertEqual([r["question"] for r in rows], ["Year?", 'Say "hi"'])
+        self.assertEqual(rows[0]["correct"], "1776")
+        self.assertEqual(rows[1]["week_of"], "2026-12-07")
+        self.assertEqual(rows[1]["status"], "Retired")
+        self.assertEqual(skipped, 1)
+        self.assertEqual(problems, ["row 5: repeated answer"])
+
+
+if __name__ == "__main__":
+    unittest.main()
