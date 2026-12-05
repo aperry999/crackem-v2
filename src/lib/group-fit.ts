@@ -42,7 +42,9 @@ export function foodSummary(gf: GroupFit, food: FoodTonight, now = new Date()): 
   const kitchen = gf.kitchen?.value;
   const trucks = gf.food_trucks?.value;
   // kitchen yes + types food_hall = the taproom sits in a food hall (food from the vendors around it)
-  const kitchenLabel = gf.kitchen?.types?.includes('food_hall') ? 'Food hall' : 'Kitchen';
+  // kitchen yes + types food_yes = food can be had there but it isn't their kitchen (e.g. ordered from next door)
+  const kitchenLabel = gf.kitchen?.types?.includes('food_hall') ? 'Food hall'
+    : gf.kitchen?.types?.includes('food_yes') ? 'Food available' : 'Kitchen';
   if (food) {
     const name = food.title.replace(/^food truck:\s*/i, '').replace(/\s*food truck$/i, '');
     const when = spanLabel(food, now);
