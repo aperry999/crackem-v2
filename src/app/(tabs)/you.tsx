@@ -7,7 +7,7 @@ import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { breweriesSupported, deleteMyAccount, flagOn, isAdmin, myBadges, placeTestVenue, sendCode, verifyCode, yearInReview, type MyBadges, type YearReview } from '@/lib/api';
 import { BadgeCap } from '@/components/badge-cap';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
-import { setPrefs, usePrefs } from '@/lib/prefs';
+
 import { supabase } from '@/lib/supabase';
 import { currentFix } from '@/lib/use-location';
 import { useSession } from '@/lib/use-session';
@@ -22,8 +22,7 @@ export default function You() {
         <Eyebrow>YOU</Eyebrow>
         <Title>{session ? 'Your account' : 'Sign in'}</Title>
       </View>
-      <Settings />
-      {session ? <Account email={session.user.email ?? ''} /> : <SignIn />}
+      {session ? <Account email={session.user.email ?? ''} /> : <><Settings /><SignIn /></>}
     </Screen>
   );
 }
@@ -95,6 +94,7 @@ function Account({ email }: { email: string }) {
       </Card>
       {badges && <BadgesRow b={badges} />}
       {year && year.visits > 0 && <YearCard y={year} />}
+      <Settings />
       {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}
       {admin && <Button kind="quiet" label="Put my test brewery here" onPress={() => putTestBrewery()} />}
       {admin && !year && <Button kind="quiet" label="Preview year in review" onPress={() => router.push('/year')} />}
@@ -111,27 +111,8 @@ function Account({ email }: { email: string }) {
 }
 
 function Settings() {
-  const prefs = usePrefs();
-  const theme = useTheme();
-  const row = { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const, minHeight: 44 };
   return (
     <View style={{ gap: 12 }}>
-      <Heading>Usually with</Heading>
-      <Card style={{ flexDirection: 'column', gap: 4 }}>
-        <View style={row}>
-          <ThemedText nativeID="kids-label">Kids</ThemedText>
-          <Switch accessibilityLabelledBy="kids-label" value={prefs.with_kids} onValueChange={(v) => setPrefs({ with_kids: v })}
-            trackColor={{ true: theme.amber }} />
-        </View>
-        <View style={row}>
-          <ThemedText nativeID="dog-label">A dog</ThemedText>
-          <Switch accessibilityLabelledBy="dog-label" value={prefs.with_dog} onValueChange={(v) => setPrefs({ with_dog: v })}
-            trackColor={{ true: theme.amber }} />
-        </View>
-        <ThemedText type="small" themeColor="textSecondary">
-          Places that don’t allow them drop out of your results. Places we can’t confirm stay in, marked unconfirmed.
-        </ThemedText>
-      </Card>
       <ArrivalSetting />
       {soundsAvailable() && <SoundSetting />}
     </View>

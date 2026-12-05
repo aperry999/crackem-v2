@@ -8,28 +8,28 @@ import { homePlaces, incentiveStatus, type HomePlace, type Incentive } from '@/l
 import { IncentivePill } from '@/components/incentive';
 import { clock, isOnNow, miles } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels } from '@/lib/group-fit';
-import { usePrefs } from '@/lib/prefs';
 import type { Coords } from '@/lib/use-location';
 import { useTheme } from '@/hooks/use-theme';
 
 /** Location-based home (everyone's default): breweries near you, closest first, open or not. */
 export function PlacesHome({ coords, reload }: { coords: Coords; reload: number }) {
   const theme = useTheme();
-  const prefs = usePrefs();
   const [places, setPlaces] = useState<HomePlace[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [foodOnly, setFoodOnly] = useState(false);
   const [incentives, setIncentives] = useState<Map<string, Incentive>>(new Map());
 
   useEffect(() => {
-    homePlaces(coords.lat, coords.lon, { kids: prefs.with_kids, dog: prefs.with_dog })
+    // No kids/dog filter: "Usually with" was removed from the You tab (Aubrey, Dec 5), so old saved
+    // choices must not keep hiding places. Cards still show kids/dogs labels.
+    homePlaces(coords.lat, coords.lon, { kids: false, dog: false })
       .then((p) => {
         setPlaces(p);
         setError(null);
         incentiveStatus(p.map((x) => x.venue_id)).then(setIncentives).catch(() => {});
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, [coords, reload, prefs.with_kids, prefs.with_dog]);
+  }, [coords, reload]);
 
   // Back from redeeming: the card turns red without a full reload.
   useFocusEffect(useCallback(() => {
@@ -47,7 +47,6 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
     );
   }
 
-  const group = [prefs.with_kids && 'kids', prefs.with_dog && 'a dog'].filter(Boolean).join(' and ');
   const now = new Date();
   const rows = places.map((p) => ({ p, food: foodSummary(p.group_fit, foodOf(p), now) }));
   const shown = foodOnly ? rows.filter((r) => r.food.has) : rows;
@@ -65,7 +64,6 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
           <ThemedText type="smallBold">Food today</ThemedText>
         </Pressable>
       </View>
-      {group ? <ThemedText type="small" themeColor="textSecondary">Showing places that work with {group}. Change this on the You tab.</ThemedText> : null}
       {shown.length === 0 && <ThemedText themeColor="textSecondary">No food posted nearby yet today.</ThemedText>}
       {shown.map(({ p, food }, i) => (
         <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} inc={incentives.get(p.venue_id)} />
