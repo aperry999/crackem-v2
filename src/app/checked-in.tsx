@@ -1,11 +1,12 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import Animated, { FadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withDelay, withTiming, Easing } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Screen, Title } from '@/components/ui';
-import { ASKABLE, openReward, reportAttribute, venueProgress, type OpenedReward } from '@/lib/api';
+import { ASKABLE, newBadges, openReward, reportAttribute, venueProgress, type NewBadge, type OpenedReward } from '@/lib/api';
+import { BadgeCap, ROMAN } from '@/components/badge-cap';
 import { clock } from '@/lib/format';
 import { feedback } from '@/lib/feedback';
 import { useTheme } from '@/hooks/use-theme';
@@ -18,6 +19,9 @@ export default function CheckedIn() {
   const [prog, setProg] = useState<{ visited: number; total: number; scope: 'city' | 'nearby' } | null>(null);
   const [progFailed, setProgFailed] = useState(!p.venueId);
   useEffect(() => { if (p.venueId) venueProgress(p.venueId).then(setProg).catch(() => setProgFailed(true)); }, [p.venueId]);
+  // Badges this check-in earned (empty while badges are off for this person).
+  const [badges, setBadges] = useState<NewBadge[]>([]);
+  useEffect(() => { newBadges().then(setBadges).catch(() => {}); }, []);
   const visited = prog?.visited ?? Number(p.visited), total = prog?.total ?? Number(p.total);
   const where = prog?.scope === 'nearby' ? 'within 25 miles' : 'in this city';
   const isNew = !!p.first;
@@ -45,6 +49,22 @@ export default function CheckedIn() {
           {complete ? 'You’ve been to every one. Nice work.' : `${isNew ? 'A new one for you.' : 'Good to be back.'} ${Math.max(total - visited, 0)} to go.`}
         </ThemedText>
       </Card></Animated.View>}
+
+      {badges.map((b, i) => (
+        <Animated.View key={b.key} entering={ZoomIn.delay(700 + i * 250).springify().damping(10)}>
+          <Pressable accessibilityRole="link" onPress={() => router.push('/badges')}
+            style={{ flexDirection: 'row', gap: 14, alignItems: 'center', padding: 16, borderRadius: 18, backgroundColor: '#1f1a14' }}>
+            <BadgeCap k={b.key} earned size={68} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <ThemedText type="code" style={{ color: '#f0b85e' }}>{b.level > 1 ? 'BADGE LEVEL UP' : 'NEW BADGE'}</ThemedText>
+              <ThemedText style={{ color: '#f7f5ef', fontSize: 21, lineHeight: 25, fontWeight: 800 }}>
+                {b.name}{b.levels > 1 ? ` ${ROMAN[b.level - 1]}` : ''}
+              </ThemedText>
+              <ThemedText type="small" style={{ color: '#d9cfbf' }}>It’s on your You tab. Tap to see all badges.</ThemedText>
+            </View>
+          </Pressable>
+        </Animated.View>
+      ))}
 
       {p.grant && !reward && (
         <Button kind="quiet" label="Something turned up. Tap to open" onPress={() => openReward(Number(p.grant)).then(setReward)} />
