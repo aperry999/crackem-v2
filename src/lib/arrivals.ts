@@ -1,4 +1,4 @@
-// Automatic check-ins (opt-in): the phone watches the 20 breweries nearest the person and
+// Automatic check-ins (opt-in): the phone watches the 19 breweries nearest the person and
 // tells the server when they walk in or leave. 15 minutes after walking in, it takes one
 // fresh location reading per minute until the server confirms they're still there, checks
 // them in and shows a notification. Leaving after 15+ minutes also checks them in (server
@@ -23,6 +23,11 @@ const KEY = 'crackem.arrivals.on';
 const INSIDE_KEY = 'crackem.arrivals.inside';   // venues the phone saw us walk into
 const WATCHED_KEY = 'crackem.arrivals.watched'; // venue ids currently registered
 const RADIUS_M = 120;
+// iOS watches at most 20 circles: 19 breweries plus one big "area" circle around them. Leaving
+// the area re-centres everything on the new spot. Without it, a missed exit (the OS doesn't
+// always send one) left the phone watching the breweries near where you last were.
+const AREA_ID = '__area';
+const VENUE_COUNT = 19;
 
 async function readSet(key: string) {
   try { return new Set<string>(JSON.parse((await AsyncStorage.getItem(key)) ?? '[]')); } catch { return new Set<string>(); }
@@ -69,6 +74,32 @@ async function stopDwell() {
   }
 }
 
+/** Walked into a brewery's circle: tell the server, then start counting the 15 minutes. */
+async function handleEnter(venue: string, at: string, fix?: Location.LocationObject) {
+  const inside = await readSet(INSIDE_KEY);
+  if (inside.has(venue)) return;  // already counting this one (e.g. Android's own enter event)
+  inside.add(venue);
+  await writeSet(INSIDE_KEY, inside);
+  fix ??= await Location.getLastKnownPositionAsync({ maxAge: 5 * 60e3 })
+    ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+  const { data: arrived } = await supabase.rpc('record_arrival', {
+    p_venue: venue, p_lat: fix.coords.latitude, p_lon: fix.coords.longitude,
+    p_at: at, p_mocked: Boolean(fix.mocked),
+  });
+  if ((arrived as { ok?: boolean } | null)?.ok) {
+    await startDwell(venue);
+    // An incentive here that's theirs to use: tell them (once a day per brewery).
+    const { data: inc } = await supabase.rpc('arrival_incentive', { p_venue: venue });
+    if (inc) await notifyIncentiveHere(venue, inc as { title: string; venue_name: string });
+  }
+}
+
+const metres = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) => {
+  const r = Math.PI / 180, x = (b.longitude - a.longitude) * r * Math.cos(((a.latitude + b.latitude) / 2) * r);
+  const y = (b.latitude - a.latitude) * r;
+  return Math.sqrt(x * x + y * y) * 6371e3;
+};
+
 // Must be defined at module scope so the OS can wake the app headless for it.
 if (Platform.OS !== 'web') {
   TaskManager.defineTask<{ eventType: Location.GeofencingEventType; region: Region }>(
@@ -79,21 +110,13 @@ if (Platform.OS !== 'web') {
       const at = new Date().toISOString();
       try {
         const inside = await readSet(INSIDE_KEY);
+        if (region.identifier === AREA_ID) {
+          // Left the area we were watching: watch the breweries around here instead.
+          if (eventType === Location.GeofencingEventType.Exit) await refreshRegions();
+          return;
+        }
         if (eventType === Location.GeofencingEventType.Enter) {
-          inside.add(region.identifier);
-          await writeSet(INSIDE_KEY, inside);
-          const fix = await Location.getLastKnownPositionAsync({ maxAge: 5 * 60e3 })
-            ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-          const { data: arrived } = await supabase.rpc('record_arrival', {
-            p_venue: region.identifier, p_lat: fix.coords.latitude, p_lon: fix.coords.longitude,
-            p_at: at, p_mocked: Boolean(fix.mocked),
-          });
-          if ((arrived as { ok?: boolean } | null)?.ok) {
-            await startDwell(region.identifier);
-            // An incentive here that's theirs to use: tell them (once a day per brewery).
-            const { data: inc } = await supabase.rpc('arrival_incentive', { p_venue: region.identifier });
-            if (inc) await notifyIncentiveHere(region.identifier, inc as { title: string; venue_name: string });
-          }
+          await handleEnter(region.identifier, at);
         } else {
           // Android reports an exit for every circle we're outside of when they're registered.
           // Only a real departure (we saw them walk in) counts, or each re-registration would
@@ -104,7 +127,7 @@ if (Platform.OS !== 'web') {
           const { data: left } = await supabase.rpc('record_departure', { p_venue: region.identifier, p_at: at });
           const r = left as (AutoCheckIn & { checked_in?: boolean }) | null;
           if (r?.checked_in) await notifyCheckedIn(region.identifier, r, true);
-          // Moved on: re-centre the 20 circles on where they are now.
+          // Moved on: re-centre the circles on where they are now.
           await refreshRegions();
         }
       } catch {
@@ -174,7 +197,8 @@ export async function disableArrivals() {
   }
 }
 
-/** Point the geofences at the 20 nearest breweries. Called on app open and after each exit. */
+/** Point the geofences at the 19 nearest breweries plus the area around them. Called on app
+ *  open, after each exit, and on leaving the area. */
 export async function refreshRegions() {
   if (Platform.OS === 'web' || !(await arrivalsOn())) return;
   const bg = await Location.getBackgroundPermissionsAsync();
@@ -183,21 +207,33 @@ export async function refreshRegions() {
   if (AppState.currentState === 'active' && !(await Notifications.getPermissionsAsync()).granted) {
     await Notifications.requestPermissionsAsync().catch(() => null);
   }
-  const here = await Location.getLastKnownPositionAsync()
+  // A fresh reading: an old cached one (from home, say) would centre everything on the wrong place.
+  const here = await Location.getLastKnownPositionAsync({ maxAge: 2 * 60e3, requiredAccuracy: 200 })
     ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
   const { data } = await supabase.rpc('geofence_venues', {
-    p_lat: here.coords.latitude, p_lon: here.coords.longitude, p_limit: 20,
+    p_lat: here.coords.latitude, p_lon: here.coords.longitude, p_limit: VENUE_COUNT,
   });
-  const regions = ((data ?? []) as { venue_id: string; lat: number; lon: number }[]).map((v) => ({
+  const venues: Region[] = ((data ?? []) as { venue_id: string; lat: number; lon: number }[]).map((v) => ({
     identifier: v.venue_id, latitude: v.lat, longitude: v.lon, radius: RADIUS_M,
     notifyOnEnter: true, notifyOnExit: true,
   }));
-  if (!regions.length) return;
-  // Same 20 breweries already watched: leave them alone (re-registering restarts the OS's
+  if (!venues.length) return;
+  // The area: out to the farthest watched brewery (1–20 km). Past it, a closer set exists.
+  const centre = { latitude: here.coords.latitude, longitude: here.coords.longitude };
+  const far = Math.max(...venues.map((v) => metres(centre, v)));
+  const area: Region = { identifier: AREA_ID, ...centre, radius: Math.min(20000, Math.max(1000, far)), notifyOnEnter: false, notifyOnExit: true };
+  // Same breweries already watched: leave them alone (re-registering restarts the OS's
   // tracking and replays enter/exit events).
-  const ids = regions.map((r) => r.identifier).sort().join(',');
+  const ids = venues.map((r) => r.identifier).sort().join(',');
   const prev = [...(await readSet(WATCHED_KEY))].sort().join(',');
-  if (ids === prev && (await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false))) return;
-  await Location.startGeofencingAsync(ARRIVAL_TASK, regions);
-  await writeSet(WATCHED_KEY, new Set(regions.map((r) => r.identifier)));
+  if (ids !== prev || !(await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false))) {
+    await Location.startGeofencingAsync(ARRIVAL_TASK, [...venues, area]);
+    await writeSet(WATCHED_KEY, new Set(venues.map((r) => r.identifier)));
+  }
+  // Already standing inside one: iPhones send no "enter" for a circle you're in when it's added,
+  // so start the visit here (once; handleEnter skips one already counting).
+  const at = new Date().toISOString();
+  for (const v of venues) {
+    if (metres(centre, v) <= RADIUS_M) await handleEnter(v.identifier, at, here).catch(() => {});
+  }
 }
