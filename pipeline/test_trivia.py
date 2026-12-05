@@ -26,5 +26,19 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(problems, ["row 5: repeated answer"])
 
 
+class CheckTest(unittest.TestCase):
+    def test_weeks_from_sunday_and_monday(self):
+        import datetime as dt
+        self.assertEqual(trivia.upcoming_weeks(dt.date(2026, 12, 6)), ["2026-12-07", "2026-12-14"])
+        self.assertEqual(trivia.upcoming_weeks(dt.date(2026, 12, 7)), ["2026-12-14", "2026-12-21"])
+
+    def test_low_mail(self):
+        self.assertIsNone(trivia.low_mail({"2026-12-07": 60, "2026-12-14": 20}, 20))
+        m = trivia.low_mail({"2026-12-07": 60, "2026-12-14": 0}, 20)
+        self.assertIn("Week of Dec 14: 0 Live questions", m["text"])
+        self.assertIn("won't open", m["text"])
+        self.assertTrue(m["subject"].startswith("Trivia: 1 upcoming week under 20"))
+
+
 if __name__ == "__main__":
     unittest.main()

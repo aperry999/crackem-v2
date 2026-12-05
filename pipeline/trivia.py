@@ -4,10 +4,12 @@
   load <file.csv>      Load question-bank rows (the Sheet's columns: Week of, Category, Question,
                        Correct answer, Wrong answer 1-3, Difficulty, Status, Notes). Only Live rows
                        go in; Retired rows come out of the pool. Run Sunday night for Monday's pool.
+  check [N]            Email aperry@crackem.beer if next week or the week after has fewer than N
+                       (default 20) Live questions loaded. Run after the Sunday load.
   report [YYYY-MM-DD]  Write last week's (or the given week's) standings and the non-partner
                        taprooms worth calling to leads-<week>.csv (outreach report).
 
-Needs SUPABASE_URL and SUPABASE_SERVICE_KEY. Add --dry-run to `load` to only check the file.
+Needs SUPABASE_URL and SUPABASE_SERVICE_KEY (check also SENDGRID_API_KEY). Add --dry-run to `load` to only check the file.
 """
 import csv
 import datetime as dt
@@ -93,6 +95,64 @@ def load(path, dry):
     return 0
 
 
+ALERT_TO = "aperry@crackem.beer"
+ALERT_FROM = {"email": "alerts@whatscrackin.us", "name": "Crackem alerts"}
+SHEET = "https://docs.google.com/spreadsheets/d/1cCeUO04onWOpSpEOCvyyF1UA2cuQtdrmRpgJmkRhrXs/edit"
+
+
+def upcoming_weeks(today=None):
+    """The next two pools: the Monday after today, and the Monday after that."""
+    today = today or dt.date.today()
+    nxt = today + dt.timedelta(days=7 - today.weekday())
+    return [nxt.isoformat(), (nxt + dt.timedelta(days=7)).isoformat()]
+
+
+def live_counts(weeks):
+    url, key = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SERVICE_KEY")
+    if not url or not key:
+        raise SystemExit("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set")
+    q = f"{url}/rest/v1/trivia_questions?select=week_of&retired=is.false&week_of=in.({','.join(weeks)})"
+    req = urllib.request.Request(q, headers={"apikey": key, "Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        rows = json.loads(r.read())
+    return {w: sum(1 for x in rows if x["week_of"] == w) for w in weeks}
+
+
+def low_mail(counts, need):
+    short = {w: n for w, n in counts.items() if n < need}
+    if not short:
+        return None
+    fmt = lambda w: dt.date.fromisoformat(w).strftime("%b %-d")
+    lines = [f"- Week of {fmt(w)}: {n} Live question{'s' if n != 1 else ''} loaded" for w, n in short.items()]
+    first = min(short)
+    note = ("Trivia won't open that week until it has at least 10." if short[first] < 10
+            else "Trivia still plays (it needs 10), but rounds will repeat questions more often.")
+    return {
+        "subject": f"Trivia: {len(short)} upcoming week{'s' if len(short) > 1 else ''} under {need} questions",
+        "text": f"These upcoming trivia weeks have fewer than {need} Live questions:\n\n" + "\n".join(lines)
+                + f"\n\n{note}\n\nAdd rows and set Status to Live in the question bank:\n{SHEET}\n\n"
+                + "They load every Sunday at 9:13 PM ET, or paste them under You > Trivia questions in the app.",
+    }
+
+
+def check(need):
+    counts = live_counts(upcoming_weeks())
+    print(json.dumps(counts))
+    m = low_mail(counts, need)
+    if not m:
+        return 0
+    key = os.environ.get("SENDGRID_API_KEY")
+    if not key:
+        raise SystemExit("SENDGRID_API_KEY must be set")
+    body = {"personalizations": [{"to": [{"email": ALERT_TO}]}], "from": ALERT_FROM, "subject": m["subject"],
+            "content": [{"type": "text/plain", "value": m["text"]}]}
+    req = urllib.request.Request("https://api.sendgrid.com/v3/mail/send", method="POST", data=json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=60).close()
+    print("emailed:", m["subject"])
+    return 0
+
+
 def report(week, out_dir):
     if not week:  # last finished week: the Monday before this week's Monday
         today = dt.date.today()
@@ -113,9 +173,11 @@ def report(week, out_dir):
 
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if not x.startswith("--")]
-    if not a or a[0] not in ("load", "report"):
+    if not a or a[0] not in ("load", "check", "report"):
         print(__doc__)
         sys.exit(1)
     if a[0] == "load":
         sys.exit(load(a[1], "--dry-run" in sys.argv))
+    if a[0] == "check":
+        sys.exit(check(int(a[1]) if len(a) > 1 else 20))
     sys.exit(report(a[1] if len(a) > 1 else None, os.environ.get("TRIVIA_OUT", "/mnt/project-files/trivia")))
