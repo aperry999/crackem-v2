@@ -57,6 +57,10 @@ const TEXT_FIELDS: { key: 'name' | 'address' | 'town' | 'website' | 'instagram_h
   { key: 'instagram_handle', label: 'Instagram (without @)' },
 ];
 
+// Incentive choices (Aubrey, Dec 5); "Other" lets staff type their own.
+const INC_CHOICES = ['Buy one beer, Get one free', '$1 off your first beer', '$2 off your first beer', '5% off your tab', '10% off your tab'];
+const NONE = 'No incentive', OTHER = 'Other';
+
 function fitValue(v: Venue, key: keyof GroupFit) {
   const f = v.group_fit?.[key];
   if (!f) return 'unknown';
@@ -82,6 +86,8 @@ export default function EditListing() {
   // The brewery's incentive (one per brewery). Empty title = none / turned off.
   const [inc, setInc] = useState({ title: '', details: '', days: '30' });
   const [incBefore, setIncBefore] = useState({ title: '', details: '', days: '30' });
+  const [incPick, setIncPick] = useState(NONE);
+  const [incOpen, setIncOpen] = useState(false);
 
   function load(v: Venue) {
     setVenue(v);
@@ -111,6 +117,7 @@ export default function EditListing() {
       const v = i?.active ? { title: i.title, details: i.details ?? '', days: String(i.redeem_days) } : { title: '', details: '', days: '30' };
       setInc(v);
       setIncBefore(v);
+      setIncPick(!v.title ? NONE : INC_CHOICES.includes(v.title) ? v.title : OTHER);
     }).catch(() => {});
   }, [id]);
 
@@ -246,14 +253,45 @@ export default function EditListing() {
 
       <Heading>Incentive</Heading>
       <ThemedText themeColor="textSecondary" type="small">
-        What the brewery offers Crackem members, like “$1 off your first pint”. Leave it blank for none.
+        What the brewery offers Crackem members, like “$1 off your first pint”. Pick “No incentive” for none.
       </ThemedText>
-      {([['title', 'Incentive', 'default'], ['details', 'Fine print (optional)', 'default'], ['days', 'Days before someone can use it again', 'number-pad']] as const).map(([k, label, kb]) => (
+      <View style={{ gap: 4 }}>
+        <ThemedText type="small" nativeID="lbl-inc-pick">Incentive</ThemedText>
+        <Pressable accessibilityRole="button" accessibilityLabelledBy="lbl-inc-pick" accessibilityState={{ expanded: incOpen }}
+          onPress={() => setIncOpen((o) => !o)} style={[input, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
+          <ThemedText>{incPick}</ThemedText>
+          <ThemedText themeColor="textSecondary">{incOpen ? '▴' : '▾'}</ThemedText>
+        </Pressable>
+        {incOpen && (
+          <View accessibilityRole="radiogroup" style={{ borderWidth: 1, borderColor: theme.line, borderRadius: 12, overflow: 'hidden' }}>
+            {[NONE, ...INC_CHOICES, OTHER].map((c) => (
+              <Pressable key={c} accessibilityRole="radio" accessibilityState={{ selected: incPick === c }}
+                onPress={() => {
+                  setIncPick(c);
+                  setIncOpen(false);
+                  setInc((st) => ({ ...st, title: c === NONE ? '' : c === OTHER ? (INC_CHOICES.includes(st.title) ? '' : st.title) : c }));
+                }}
+                style={{ padding: 12, backgroundColor: incPick === c ? theme.backgroundSelected : theme.backgroundElement }}>
+                <ThemedText style={{ fontWeight: incPick === c ? 700 : 400 }}>{c}</ThemedText>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
+      {incPick === OTHER && (
+        <View style={{ gap: 4 }}>
+          <ThemedText type="small" nativeID="lbl-inc-title">Your incentive</ThemedText>
+          <TextInput accessibilityLabelledBy="lbl-inc-title" style={input} value={inc.title} maxLength={80} autoFocus
+            placeholder="e.g. Free koozie with your first pint" placeholderTextColor={theme.textSecondary}
+            onChangeText={(t) => setInc((st) => ({ ...st, title: t }))} />
+        </View>
+      )}
+      {incPick !== NONE && ([['details', 'Fine print (optional)', 'default'], ['days', 'Days before someone can use it again', 'number-pad']] as const).map(([k, label, kb]) => (
         <View key={k} style={{ gap: 4 }}>
           <ThemedText type="small" nativeID={`lbl-inc-${k}`}>{label}</ThemedText>
           <TextInput accessibilityLabelledBy={`lbl-inc-${k}`} style={[input, k === 'days' && badIncDays && { borderColor: theme.amberInk }]}
-            value={inc[k]} keyboardType={kb} maxLength={k === 'title' ? 80 : k === 'details' ? 300 : 3}
-            onChangeText={(t) => setInc((s) => ({ ...s, [k]: t }))} />
+            value={inc[k]} keyboardType={kb} maxLength={k === 'details' ? 300 : 3}
+            onChangeText={(t) => setInc((st) => ({ ...st, [k]: t }))} />
         </View>
       ))}
       {badIncDays && <ThemedText themeColor="amberInk" type="small">Days must be a number from 1 to 365.</ThemedText>}
@@ -274,7 +312,7 @@ export default function EditListing() {
         </>
       )}
 
-      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || badDays.length > 0 || badIncDays || badSpin} />
+      <Button label={busy ? 'Saving…' : 'Save'} onPress={save} disabled={busy || badDays.length > 0 || badIncDays || badSpin || (incPick === OTHER && !inc.title.trim())} />
     </Screen>
   );
 }
