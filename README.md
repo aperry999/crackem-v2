@@ -20,6 +20,9 @@ store listings.
 - `supabase/migrations/` the schema and the functions the app calls (`tonight_feed`,
   `nearby_venues`, `check_in`, `open_reward`, `city_progress`, `flag_on`).
 - `pipeline/load_app_db.py` copies the nightly run's venues and events into the database.
+- `pipeline/venue_backfill.py` visits a few hundred Listed breweries' websites each night (Florida
+  first, then oldest checked) for hours, links, email, logo and group fit; possible closures go to
+  `venue_site_flags` for review.
 
 ## Rules baked into the code
 
