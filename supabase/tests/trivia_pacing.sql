@@ -37,3 +37,15 @@ select trivia_activity(14)->'totals' as totals, jsonb_array_length(trivia_activi
 select set_config('test.uid','44444444-4444-4444-4444-444444444444', false);
 \set ON_ERROR_STOP 0
 select trivia_activity(14);
+\set ON_ERROR_STOP 1
+\echo round 2: waits for the delay, then opens once; a third is refused
+select set_config('test.uid','22222222-2222-2222-2222-222222222222', false);
+delete from app_config where key = 'trivia_round2_minutes';
+update trivia_rounds set finished_at = now() where user_id = '22222222-2222-2222-2222-222222222222' and play_day = trivia_day('sp1');
+select trivia_start('sp1', 28.60, -81.36) - 'ready_at' as wait,
+       (trivia_status('sp1')->>'rounds_today') as today, (trivia_status('sp1')->>'round2_minutes') as mins,
+       (trivia_status('sp1')->>'round2_at')::timestamptz - now() as opens_in;
+select admin_set_trivia_round2(0);
+select trivia_start('sp1', 28.60, -81.36) - 'round' as second;
+select trivia_start('sp1', 28.60, -81.36)->>'reason' as third, trivia_status('sp1')->>'played_today' as played_today;
+select admin_set_trivia_round2(15);

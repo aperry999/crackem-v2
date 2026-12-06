@@ -483,6 +483,7 @@ export type TriviaStatus = {
   my_best: number | null; players: number; score: number | null; city_rank: number | null; city_ranked: number;
   prize: string | null; needs_name: boolean; champ: { week_of: string; city: string } | null;
   theme?: TriviaTheme | null; upcoming?: TriviaTheme[];
+  rounds_today?: number; round2_at?: string | null; round2_minutes?: number;
 };
 export type TriviaTheme = { week_of: string; theme: string; description: string | null };
 export type TriviaQuestion =
@@ -506,7 +507,8 @@ export async function triviaStatus(venueId: string) {
 }
 export async function triviaStart(venueId: string, at: { lat: number; lon: number; mocked?: boolean }) {
   return unwrap(await supabase.rpc('trivia_start', { p_venue: venueId, p_lat: at.lat, p_lon: at.lon, p_mocked: !!at.mocked })) as
-    { ok: true; round: number } | { ok: false; reason: 'signed_out' | 'off' | 'unknown' | 'mock_location' | 'not_checked_in' | 'too_far' | 'no_questions' | 'played_today' };
+    | { ok: true; round: number; round_no?: number }
+    | { ok: false; reason: 'signed_out' | 'off' | 'unknown' | 'mock_location' | 'not_checked_in' | 'too_far' | 'no_questions' | 'played_today' | 'round2_wait'; ready_at?: string };
 }
 export async function triviaNext(round: number) {
   return unwrap(await supabase.rpc('trivia_next', { p_round: round })) as TriviaQuestion;
@@ -533,6 +535,12 @@ export async function triviaLoadQuestions(rows: { week_of: string; category: str
 /** Public TV board for a brewery (no login). */
 export async function triviaLoadThemes(rows: { week_of: string; theme: string; description?: string }[]) {
   return unwrap(await supabase.rpc('trivia_load_themes', { p_rows: rows })) as { loaded: number };
+}
+export async function triviaRound2Minutes() {
+  return unwrap(await supabase.rpc('trivia_round2_minutes')) as number;
+}
+export async function adminSetTriviaRound2(minutes: number) {
+  return unwrap(await supabase.rpc('admin_set_trivia_round2', { p_minutes: minutes })) as number;
 }
 export async function triviaHalftime(round: number) {
   return unwrap(await supabase.rpc('trivia_halftime', { p_round: round })) as

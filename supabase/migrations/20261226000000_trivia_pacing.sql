@@ -1,7 +1,35 @@
 -- Trivia pacing (Aubrey, 2026-12-06): read the question first (3 s before the answers and clock),
 -- a "Did you know" fun fact on the reveal, a halftime check-in after question 5, no repeat
--- questions for a player within a week until the pool runs out, and a staff activity view.
-alter table trivia_questions add column if not exists fact text;   -- the Sheet's "Fun fact" column
+-- questions for a player within a week until the pool runs out, a staff activity view, and a
+-- second round each day (see below).
+alter table trivia_questions add column if not exists fact text;
+
+-- Second round (Aubrey, 2026-12-06): two rounds a day per taproom; round 2 opens a staff-set
+-- number of minutes (default 15) after round 1 ends. Best round of the week still counts.
+alter table trivia_rounds add column if not exists round_no smallint not null default 1 check (round_no in (1, 2));
+alter table trivia_rounds drop constraint if exists trivia_rounds_user_id_venue_id_play_day_key;
+do $$ begin
+  alter table trivia_rounds add constraint trivia_rounds_day_round_key unique (user_id, venue_id, play_day, round_no);
+exception when duplicate_table or duplicate_object then null; end $$;
+
+create or replace function trivia_round2_minutes() returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce((select nullif(value, '')::int from app_config where key = 'trivia_round2_minutes'), 15);
+$$;
+
+create or replace function admin_set_trivia_round2(p_minutes int)
+returns int
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_admin() then raise exception 'not allowed'; end if;
+  if p_minutes is null or p_minutes < 0 or p_minutes > 240 then raise exception 'minutes must be 0 to 240'; end if;
+  insert into app_config (key, value) values ('trivia_round2_minutes', p_minutes::text)
+    on conflict (key) do update set value = excluded.value;
+  return p_minutes;
+end;
+$$;
+
+   -- the Sheet's "Fun fact" column
 
 create or replace function trivia_load_questions(p_rows jsonb)
 returns jsonb
@@ -44,6 +72,8 @@ declare
   q record;
   k int := 0;
   opts text[];
+  done int;
+  last_end timestamptz;
 begin
   if uid is null then return jsonb_build_object('ok', false, 'reason', 'signed_out'); end if;
   if not flag_on('trivia') then return jsonb_build_object('ok', false, 'reason', 'off'); end if;
@@ -58,9 +88,17 @@ begin
   if (select count(*) from trivia_questions where week_of = wk and not retired) < 10 then
     return jsonb_build_object('ok', false, 'reason', 'no_questions');
   end if;
-  insert into trivia_rounds (user_id, venue_id, city_key, week_of, play_day)
-  values (uid, p_venue, trivia_city_key(p_venue), wk, trivia_day(p_venue))
-  on conflict (user_id, venue_id, play_day) do nothing
+  -- Two rounds a day per taproom: round 2 opens trivia_round2_minutes after round 1 ends.
+  select count(*), max(coalesce(finished_at, started_at + interval '4 minutes')) into done, last_end
+    from trivia_rounds where user_id = uid and venue_id = p_venue and play_day = trivia_day(p_venue);
+  if done >= 2 then return jsonb_build_object('ok', false, 'reason', 'played_today'); end if;
+  if done = 1 and now() < last_end + make_interval(mins => trivia_round2_minutes()) then
+    return jsonb_build_object('ok', false, 'reason', 'round2_wait',
+      'ready_at', last_end + make_interval(mins => trivia_round2_minutes()));
+  end if;
+  insert into trivia_rounds (user_id, venue_id, city_key, week_of, play_day, round_no)
+  values (uid, p_venue, trivia_city_key(p_venue), wk, trivia_day(p_venue), done + 1)
+  on conflict (user_id, venue_id, play_day, round_no) do nothing
   returning id into rid;
   if rid is null then return jsonb_build_object('ok', false, 'reason', 'played_today'); end if;
   -- Questions this player hasn't been served this week come first; repeats only once the pool runs out.
@@ -75,7 +113,7 @@ begin
     insert into trivia_answers (round_id, n, question_id, options, right_index)
     values (rid, k, q.id, opts, array_position(opts, q.correct) - 1);
   end loop;
-  return jsonb_build_object('ok', true, 'round', rid);
+  return jsonb_build_object('ok', true, 'round', rid, 'round_no', done + 1);
 end;
 $$;
 
@@ -182,5 +220,54 @@ begin
 end;
 $$;
 
-revoke execute on function trivia_halftime(bigint), trivia_activity(int) from public, anon;
-grant execute on function trivia_halftime(bigint), trivia_activity(int) to authenticated;
+
+create or replace function trivia_status(p_venue text)
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  wk date := trivia_week(p_venue);
+  city text := trivia_city_key(p_venue);
+  me record;
+  st record;
+  ranked int;
+  played boolean;
+  today int;
+  last_end timestamptz;
+begin
+  if not flag_on('trivia') or wk is null then return null; end if;
+  select * into st from trivia_standings(wk, city) s where s.venue_id = p_venue;
+  select count(*) filter (where rank is not null) into ranked from trivia_standings(wk, city);
+  select max(score) as best into me from trivia_rounds
+   where user_id = uid and venue_id = p_venue and week_of = wk;
+  select count(*), max(coalesce(finished_at, started_at + interval '4 minutes')) into today, last_end
+    from trivia_rounds where user_id = uid and venue_id = p_venue and play_day = trivia_day(p_venue);
+  played := today >= 2;
+  return jsonb_build_object(
+    'week_of', wk,
+    'city', trivia_city_name(p_venue),
+    'checked_in', uid is not null and trivia_checked_in(uid, p_venue),
+    'played_today', played,
+    'rounds_today', today,
+    'round2_at', case when today = 1 then last_end + make_interval(mins => trivia_round2_minutes()) end,
+    'round2_minutes', trivia_round2_minutes(),
+    'has_pool', (select count(*) >= 10 from trivia_questions where week_of = wk and not retired),
+    'my_best', me.best,
+    'players', coalesce(st.players, 0),
+    'score', st.score,
+    'city_rank', st.rank,
+    'city_ranked', ranked,
+    'prize', (select prize from venue_trivia where venue_id = p_venue),
+    'needs_name', uid is not null and not exists (
+      select 1 from profiles where id = uid and (trivia_hidden or coalesce(trivia_name, display_name) is not null)),
+    'theme', trivia_theme(wk),
+    'upcoming', trivia_upcoming(wk),
+    'champ', (select jsonb_build_object('week_of', w.week_of, 'city', trivia_city_name(p_venue))
+                from trivia_winners(wk - 7, city) w where w.venue_id = p_venue));
+end;
+$$;
+
+revoke execute on function trivia_halftime(bigint), trivia_activity(int), admin_set_trivia_round2(int) from public, anon;
+grant execute on function trivia_halftime(bigint), trivia_activity(int), admin_set_trivia_round2(int) to authenticated;
+grant execute on function trivia_round2_minutes() to anon, authenticated;
+grant execute on function trivia_status(text) to anon, authenticated;

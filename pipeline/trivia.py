@@ -8,7 +8,7 @@
   themes <file.csv>    Load the Themes tab (Week of, Theme, Description). Week of must be a Monday;
                        a blank Theme clears that week.
   check [N]            Email aperry@crackem.beer if next week or the week after has fewer than N
-                       (default 20) Live questions loaded. Run after the Sunday load.
+                       (default 40, enough for two rounds a night) Live questions loaded. Run after the Sunday load.
   report [YYYY-MM-DD]  Write last week's (or the given week's) standings and the non-partner
                        taprooms worth calling to leads-<week>.csv (outreach report).
 
@@ -216,5 +216,5 @@ if __name__ == "__main__":
     if a[0] == "themes":
         sys.exit(load_themes(a[1]))
     if a[0] == "check":
-        sys.exit(check(int(a[1]) if len(a) > 1 else 20))
+        sys.exit(check(int(a[1]) if len(a) > 1 else 40))
     sys.exit(report(a[1] if len(a) > 1 else None, os.environ.get("TRIVIA_OUT", "/mnt/project-files/trivia")))

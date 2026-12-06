@@ -15,6 +15,7 @@ import {
 } from '@/lib/api';
 import { feedback } from '@/lib/feedback';
 import { currentFix } from '@/lib/use-location';
+import { mmss, useCountdown } from '@/hooks/use-countdown';
 import { useTheme } from '@/hooks/use-theme';
 
 type Q = { n: number; category: string; question: string; options: string[] | null; ms_left: number };
@@ -29,7 +30,8 @@ const FAIL: Record<string, [string, string]> = {
   not_checked_in: ['Check in first', 'Trivia opens once you’re checked in at this brewery.'],
   too_far: ['You’re not at the brewery', 'Trivia only plays inside the taproom.'],
   mock_location: ['Location looks off', 'Turn off any fake-location app and try again.'],
-  played_today: ['Played here today', 'Come back tomorrow, or play at another taproom today.'],
+  played_today: ['Played both rounds today', 'Come back tomorrow, or play at another taproom today.'],
+  round2_wait: ['Round 2 isn’t open yet', 'It opens a little while after your first round. Check the countdown.'],
   no_questions: ['No questions yet', 'This week’s questions aren’t in yet.'],
   off: ['Trivia isn’t on', 'Trivia isn’t available yet.'],
   signed_out: ['Sign in first', 'Sign in on the You tab to play.'],
@@ -46,6 +48,10 @@ export default function TriviaRound() {
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [result, setResult] = useState<TriviaResult | null>(null);
   const [half, setHalf] = useState<Half | null>(null);
+  const [roundNo, setRoundNo] = useState(1);
+  const [round2At, setRound2At] = useState<string | null>(null);
+  const preWait = useCountdown(st && st.rounds_today === 1 && !st.played_today ? st.round2_at : null);
+  const postWait = useCountdown(round2At);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [hidden, setHidden] = useState(false);
@@ -86,6 +92,7 @@ export default function TriviaRound() {
         return;
       }
       setRound(r.round);
+      setRoundNo(r.round_no ?? 1);
       await next(r.round);
     } catch (e) {
       Alert.alert('Couldn’t start', e instanceof Error ? e.message : String(e));
@@ -101,6 +108,8 @@ export default function TriviaRound() {
       setQ(null);
       const res = await triviaResult(rid);
       setResult(res);
+      // After round 1, count down to round 2 (the status has the server's time for it).
+      triviaStatus(venueId).then((s) => setRound2At(s && s.rounds_today === 1 ? s.round2_at ?? null : null)).catch(() => {});
       feedback(res.new_best ? 'win' : 'tap');
       return;
     }
@@ -185,6 +194,21 @@ export default function TriviaRound() {
         <ThemedText type="small" themeColor="textSecondary">
           Only your best round of the week at each taproom counts. The brewery’s score is the average of its top ten players.
         </ThemedText>
+        {roundNo === 1 && round2At && (
+          <View style={{ backgroundColor: theme.backgroundSelected, borderRadius: 12, padding: 12, gap: 6, alignItems: 'center' }}>
+            {postWait > 0 ? (
+              <>
+                <ThemedText style={{ fontWeight: 700 }}>Round 2 opens in</ThemedText>
+                <ThemedText style={{ fontSize: 34, lineHeight: 40, fontWeight: 800, fontVariant: ['tabular-nums'] }}>{mmss(postWait)}</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">Stick around. Your better round counts.</ThemedText>
+              </>
+            ) : (
+              <View style={{ alignSelf: 'stretch' }}>
+                <Button label="Play round 2" onPress={() => router.replace({ pathname: '/trivia', params: { venueId, venue, r: String(Date.now()) } })} />
+              </View>
+            )}
+          </View>
+        )}
         <Button label="See leaderboards" onPress={() => router.replace({ pathname: '/trivia-board', params: { venueId, venue } })} />
         <Button kind="quiet" label="Done" onPress={() => router.back()} />
       </Screen>
@@ -286,7 +310,7 @@ export default function TriviaRound() {
       {st.theme?.description ? <ThemedText themeColor="textSecondary">{st.theme.description}</ThemedText> : null}
       <ThemedText>
         10 questions. Each one shows for a moment before the answers appear, then you have 15 seconds. 100 points for a right answer, up to 50 more for speed. Once you start,
-        the round counts, so don’t leave halfway.
+        the round counts, so don’t leave halfway. You get two rounds here a day, and your best one counts.
       </ThemedText>
       {st.needs_name && (
         <View style={{ gap: 8 }}>
@@ -301,7 +325,11 @@ export default function TriviaRound() {
           </View>
         </View>
       )}
-      <Button label={busy ? 'Starting…' : 'Start'} onPress={start} disabled={busy || !nameOk || st.played_today} />
+      {preWait > 0 && (
+        <ThemedText style={{ fontWeight: 700, textAlign: 'center' }}>Round 2 opens in {mmss(preWait)}</ThemedText>
+      )}
+      <Button label={busy ? 'Starting…' : st.rounds_today === 1 ? 'Start round 2' : 'Start'} onPress={start}
+        disabled={busy || !nameOk || st.played_today || preWait > 0} />
       <Button kind="quiet" label="Back" onPress={() => router.back()} />
     </Screen>
   );
