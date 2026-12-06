@@ -2,7 +2,7 @@
 // from the grid). Keeps Live rows (and Retired ones, so the server can pull them from the pool).
 export type TriviaRow = {
   week_of: string; category: string; question: string; correct: string; wrong: string[];
-  difficulty?: string; status: 'Live' | 'Retired';
+  difficulty?: string; status: 'Live' | 'Retired'; fact?: string;
 };
 
 function split(text: string, sep: string): string[][] {
@@ -54,9 +54,9 @@ export function parseTriviaSheet(text: string): { rows: TriviaRow[]; skipped: nu
   const ix = {
     week: col('week'), cat: col('category'), q: col('question'), right: col('correct'),
     w1: col('wrong answer 1'), w2: col('wrong answer 2'), w3: col('wrong answer 3'),
-    diff: col('difficulty'), status: col('status'),
+    diff: col('difficulty'), status: col('status'), fact: col('fun fact'),
   };
-  const missing = Object.entries(ix).filter(([k, v]) => v < 0 && k !== 'diff').map(([k]) => k);
+  const missing = Object.entries(ix).filter(([k, v]) => v < 0 && k !== 'diff' && k !== 'fact').map(([k]) => k);
   if (missing.length) return { rows: [], skipped: 0, problems: [`Missing columns: ${missing.join(', ')}. Include the header row.`] };
   const rows: TriviaRow[] = [];
   let skipped = 0;
@@ -68,6 +68,7 @@ export function parseTriviaSheet(text: string): { rows: TriviaRow[]; skipped: nu
       week_of: week ?? '', category: tidy(r[ix.cat]), question: tidy(r[ix.q]), correct: tidy(r[ix.right]),
       wrong: [tidy(r[ix.w1]), tidy(r[ix.w2]), tidy(r[ix.w3])],
       difficulty: ix.diff >= 0 ? tidy(r[ix.diff]) || undefined : undefined, status,
+      fact: ix.fact >= 0 ? tidy(r[ix.fact]) || undefined : undefined,
     } as TriviaRow;
     const bad = !week ? 'no week' : !row.question ? 'no question' : !row.correct ? 'no answer'
       : row.wrong.some((w) => !w) ? 'needs 3 wrong answers'

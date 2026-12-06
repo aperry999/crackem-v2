@@ -2,7 +2,8 @@
 """Anytime Trivia staff jobs.
 
   load <file.csv>      Load question-bank rows (the Sheet's columns: Week of, Category, Question,
-                       Correct answer, Wrong answer 1-3, Difficulty, Status, Notes). Only Live rows
+                       Correct answer, Wrong answer 1-3, Difficulty, Status, Notes, Fun fact). Notes stay private;
+                       Fun fact shows as "Did you know" after the answer. Only Live rows
                        go in; Retired rows come out of the pool. Run Sunday night for Monday's pool.
   themes <file.csv>    Load the Themes tab (Week of, Theme, Description). Week of must be a Monday;
                        a blank Theme clears that week.
@@ -23,7 +24,7 @@ import urllib.request
 
 COLS = {"week": "week", "cat": "category", "q": "question", "right": "correct",
         "w1": "wrong answer 1", "w2": "wrong answer 2", "w3": "wrong answer 3",
-        "diff": "difficulty", "status": "status"}
+        "diff": "difficulty", "status": "status", "fact": "fun fact"}
 
 
 def tidy(s):
@@ -46,7 +47,7 @@ def parse(path):
         rows = list(csv.reader(f))
     head = [h.strip().lower() for h in rows[0]]
     ix = {k: next((i for i, h in enumerate(head) if h.startswith(v)), -1) for k, v in COLS.items()}
-    missing = [COLS[k] for k, i in ix.items() if i < 0 and k != "diff"]
+    missing = [COLS[k] for k, i in ix.items() if i < 0 and k not in ("diff", "fact")]
     if missing:
         raise SystemExit(f"missing columns: {', '.join(missing)}")
     out, problems, skipped = [], [], 0
@@ -58,7 +59,8 @@ def parse(path):
             continue
         row = {"week_of": iso(r[ix["week"]]), "category": tidy(r[ix["cat"]]), "question": tidy(r[ix["q"]]),
                "correct": tidy(r[ix["right"]]), "wrong": [tidy(r[ix[k]]) for k in ("w1", "w2", "w3")],
-               "difficulty": tidy(r[ix["diff"]]) if ix["diff"] >= 0 else None, "status": status}
+               "difficulty": tidy(r[ix["diff"]]) if ix["diff"] >= 0 else None, "status": status,
+               "fact": tidy(r[ix["fact"]]) if ix["fact"] >= 0 else None}
         answers = [row["correct"], *row["wrong"]]
         bad = ("no week" if not row["week_of"] else "no question" if not row["question"]
                else "missing an answer" if not all(answers)

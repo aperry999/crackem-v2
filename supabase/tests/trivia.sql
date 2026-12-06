@@ -21,6 +21,11 @@ do $$ declare rid bigint; q jsonb; k int; begin
   select id into rid from trivia_rounds limit 1;
   for k in 1..10 loop
     q := trivia_next(rid);
+    if q->'options' <> 'null'::jsonb or (q->>'read_ms')::int < 2900 then raise exception 'read-first expected: %', q; end if;
+    -- skip the 3 s read (now() is fixed inside a transaction)
+    update trivia_answers set served_at = served_at - interval '3 seconds' where round_id = rid and n = (q->>'n')::int;
+    q := trivia_next(rid);
+    if jsonb_array_length(q->'options') <> 4 then raise exception 'options expected: %', q; end if;
     perform trivia_answer(rid, (q->>'n')::int, (select right_index from trivia_answers where round_id = rid and n = (q->>'n')::int));
   end loop;
 end $$;

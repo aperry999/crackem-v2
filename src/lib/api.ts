@@ -487,7 +487,7 @@ export type TriviaStatus = {
 export type TriviaTheme = { week_of: string; theme: string; description: string | null };
 export type TriviaQuestion =
   | { done: true }
-  | { done: false; n: number; category: string; question: string; options: string[]; ms_left: number };
+  | { done: false; n: number; category: string; question: string; options: string[] | null; read_ms: number; ms_left: number };
 export type TriviaResult = {
   score: number; correct: number; new_best: boolean; here_rank: number; here_players: number;
   city_rank: number | null; city_rank_before: number | null; city: string;
@@ -513,7 +513,7 @@ export async function triviaNext(round: number) {
 }
 export async function triviaAnswer(round: number, n: number, choice: number | null) {
   return unwrap(await supabase.rpc('trivia_answer', { p_round: round, p_n: n, p_choice: choice })) as
-    { right_index: number; points: number; score: number };
+    { right_index: number; points: number; score: number; fact?: string | null };
 }
 export async function triviaResult(round: number) {
   return unwrap(await supabase.rpc('trivia_result', { p_round: round })) as TriviaResult;
@@ -533,5 +533,17 @@ export async function triviaLoadQuestions(rows: { week_of: string; category: str
 /** Public TV board for a brewery (no login). */
 export async function triviaLoadThemes(rows: { week_of: string; theme: string; description?: string }[]) {
   return unwrap(await supabase.rpc('trivia_load_themes', { p_rows: rows })) as { loaded: number };
+}
+export async function triviaHalftime(round: number) {
+  return unwrap(await supabase.rpc('trivia_halftime', { p_round: round })) as
+    { score: number; correct: number; rank_here: number; players_here: number };
+}
+export type TriviaActivity = {
+  totals: { rounds: number; players: number; venues: number };
+  days: { day: string; rounds: number; players: number; venues: number; finished: number; avg_score: number | null }[];
+  venues: { venue_id: string; name: string; test: boolean; rounds: number; players: number; last_played: string }[];
+};
+export async function triviaActivity(days = 14) {
+  return unwrap(await supabase.rpc('trivia_activity', { p_days: days })) as TriviaActivity;
 }
 export const triviaTvUrl = (venueId: string) => `https://crackem-support.pages.dev/tv/?v=${encodeURIComponent(venueId)}`;
