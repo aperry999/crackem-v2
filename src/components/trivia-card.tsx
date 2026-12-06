@@ -6,6 +6,7 @@ import { Share, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card } from '@/components/ui';
 import { triviaTvUrl, type TriviaStatus } from '@/lib/api';
+import { mmss, useCountdown } from '@/hooks/use-countdown';
 import { useTheme } from '@/hooks/use-theme';
 
 const ordinal = (n: number) => `#${n}`;
@@ -16,6 +17,8 @@ export function TriviaCard({ t, venueId, venueName, signedIn }: {
   t: TriviaStatus; venueId: string; venueName: string; signedIn: boolean;
 }) {
   const theme = useTheme();
+  const round2 = t.rounds_today === 1 && !t.played_today;
+  const wait = useCountdown(round2 ? t.round2_at : null);
   const stat = (big: string, small: string) => (
     <View style={{ flex: 1, backgroundColor: theme.backgroundSelected, borderRadius: 12, padding: 10 }}>
       <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800, fontVariant: ['tabular-nums'] }}>{big}</ThemedText>
@@ -30,13 +33,20 @@ export function TriviaCard({ t, venueId, venueName, signedIn }: {
   else if (t.played_today) {
     action = (
       <>
-        <Button label="Played here today" disabled onPress={() => {}} />
+        <Button label="Played both rounds today" disabled onPress={() => {}} />
         <ThemedText type="small" themeColor="textSecondary">Come back tomorrow, or play at another taproom today.</ThemedText>
       </>
     );
   } else if (!signedIn) action = <ThemedText type="small" themeColor="textSecondary">Sign in and check in here to play.</ThemedText>;
   else if (!t.checked_in) action = <ThemedText type="small" themeColor="textSecondary">Check in here to play.</ThemedText>;
-  else action = <Button label="Play" onPress={() => open('/trivia')} />;
+  else if (round2 && wait > 0) {
+    action = (
+      <>
+        <Button label={`Round 2 opens in ${mmss(wait)}`} disabled onPress={() => {}} />
+        <ThemedText type="small" themeColor="textSecondary">Your best round this week is the one that counts.</ThemedText>
+      </>
+    );
+  } else action = <Button label={round2 ? 'Play round 2' : 'Play'} onPress={() => open('/trivia')} />;
 
   return (
     <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
@@ -50,7 +60,7 @@ export function TriviaCard({ t, venueId, venueName, signedIn }: {
           {t.theme ? `This week: ${t.theme.theme}` : 'This week’s trivia'}
         </ThemedText>
         {t.theme?.description ? <ThemedText type="small">{t.theme.description}</ThemedText> : null}
-        <ThemedText type="small" themeColor="textSecondary">10 questions · 15 seconds each · one round here per day</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">10 questions · 15 seconds each · two rounds here per day</ThemedText>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {stat(t.my_best != null ? String(t.my_best) : '–', 'your best here')}

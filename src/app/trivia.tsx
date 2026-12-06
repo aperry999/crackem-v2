@@ -1,5 +1,7 @@
 // Anytime Trivia round: 10 questions, 15 seconds each. The server times every question and keeps
 // the answers, so this screen only shows what it's handed and reports the tap.
+// Pacing: each question shows alone for 3 s before its answers (the server holds them back), the
+// reveal stays up longer with a "Did you know" fact, and there's a halftime check-in after question 5.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, Switch, TextInput, View } from 'react-native';
@@ -8,21 +10,28 @@ import Animated, { FadeIn, Easing, useAnimatedStyle, useSharedValue, withTiming,
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Screen, Title } from '@/components/ui';
 import {
-  triviaAnswer, triviaNext, triviaResult, triviaSetName, triviaStart, triviaStatus,
+  triviaAnswer, triviaHalftime, triviaNext, triviaResult, triviaSetName, triviaStart, triviaStatus,
   type TriviaResult, type TriviaStatus,
 } from '@/lib/api';
 import { feedback } from '@/lib/feedback';
 import { currentFix } from '@/lib/use-location';
+import { mmss, useCountdown } from '@/hooks/use-countdown';
 import { useTheme } from '@/hooks/use-theme';
 
-type Q = { n: number; category: string; question: string; options: string[]; ms_left: number };
-type Reveal = { choice: number | null; right: number; points: number };
+type Q = { n: number; category: string; question: string; options: string[] | null; ms_left: number };
+type Reveal = { choice: number | null; right: number; points: number; fact: string | null };
+type Half = { score: number; correct: number; rank_here: number; players_here: number };
+
+const REVEAL_MS = 2600;        // after an answer
+const REVEAL_FACT_MS = 4600;   // when there's a fun fact to read
+const HALFTIME_MS = 5000;
 
 const FAIL: Record<string, [string, string]> = {
   not_checked_in: ['Check in first', 'Trivia opens once you’re checked in at this brewery.'],
   too_far: ['You’re not at the brewery', 'Trivia only plays inside the taproom.'],
   mock_location: ['Location looks off', 'Turn off any fake-location app and try again.'],
-  played_today: ['Played here today', 'Come back tomorrow, or play at another taproom today.'],
+  played_today: ['Played both rounds today', 'Come back tomorrow, or play at another taproom today.'],
+  round2_wait: ['Round 2 isn’t open yet', 'It opens a little while after your first round. Check the countdown.'],
   no_questions: ['No questions yet', 'This week’s questions aren’t in yet.'],
   off: ['Trivia isn’t on', 'Trivia isn’t available yet.'],
   signed_out: ['Sign in first', 'Sign in on the You tab to play.'],
@@ -38,6 +47,11 @@ export default function TriviaRound() {
   const [score, setScore] = useState(0);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [result, setResult] = useState<TriviaResult | null>(null);
+  const [half, setHalf] = useState<Half | null>(null);
+  const [roundNo, setRoundNo] = useState(1);
+  const [round2At, setRound2At] = useState<string | null>(null);
+  const preWait = useCountdown(st && st.rounds_today === 1 && !st.played_today ? st.round2_at : null);
+  const postWait = useCountdown(round2At);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [hidden, setHidden] = useState(false);
@@ -54,7 +68,7 @@ export default function TriviaRound() {
 
   // Countdown display for the current question.
   useEffect(() => {
-    if (!q || reveal) return;
+    if (!q || !q.options || reveal) return;
     const end = Date.now() + q.ms_left;
     const tick = setInterval(() => {
       const left = Math.max(0, end - Date.now());
@@ -78,6 +92,7 @@ export default function TriviaRound() {
         return;
       }
       setRound(r.round);
+      setRoundNo(r.round_no ?? 1);
       await next(r.round);
     } catch (e) {
       Alert.alert('Couldn’t start', e instanceof Error ? e.message : String(e));
@@ -87,11 +102,14 @@ export default function TriviaRound() {
   }
 
   async function next(rid: number) {
+    setHalf(null);
     const nq = await triviaNext(rid);
     if (nq.done) {
       setQ(null);
       const res = await triviaResult(rid);
       setResult(res);
+      // After round 1, count down to round 2 (the status has the server's time for it).
+      triviaStatus(venueId).then((s) => setRound2At(s && s.rounds_today === 1 ? s.round2_at ?? null : null)).catch(() => {});
       feedback(res.new_best ? 'win' : 'tap');
       return;
     }
@@ -99,9 +117,18 @@ export default function TriviaRound() {
     setReveal(null);
     setQ(nq);
     setSecs(Math.ceil(nq.ms_left / 1000));
+    if (!nq.options) {
+      // Read the question first; ask again when the server opens the answers.
+      bar.value = 1;
+      timer.current = setTimeout(() => next(rid).catch(retry(rid)), Math.max(200, nq.read_ms + 60));
+      return;
+    }
     bar.value = nq.ms_left / 15000;
     bar.value = withTiming(0, { duration: nq.ms_left, easing: Easing.linear });
   }
+
+  // A dropped connection between questions: try again shortly rather than strand the round.
+  const retry = (rid: number) => () => { timer.current = setTimeout(() => next(rid).catch(retry(rid)), 1500); };
 
   async function answer(choice: number | null) {
     if (!q || !round || answered.current) return;
@@ -109,11 +136,20 @@ export default function TriviaRound() {
     cancelAnimation(bar);
     try {
       const r = await triviaAnswer(round, q.n, choice);
-      setReveal({ choice, right: r.right_index, points: r.points });
+      setReveal({ choice, right: r.right_index, points: r.points, fact: r.fact ?? null });
       setScore(r.score);
       setDots((d) => d.map((x, i) => (i === q.n - 1 ? r.points > 0 : x)));
       feedback(r.points > 0 ? 'repeat' : 'tap');
-      timer.current = setTimeout(() => next(round).catch(() => {}), 1400);
+      const wait = r.fact ? REVEAL_FACT_MS : REVEAL_MS;
+      if (q.n === 5) {
+        // Halftime: score so far and where it stands here, then question 6.
+        timer.current = setTimeout(() => {
+          triviaHalftime(round).then(setHalf).catch(() => {})
+            .finally(() => { timer.current = setTimeout(() => next(round).catch(retry(round)), HALFTIME_MS); });
+        }, wait);
+      } else {
+        timer.current = setTimeout(() => next(round).catch(retry(round)), wait);
+      }
     } catch (e) {
       answered.current = false;
       Alert.alert('Connection problem', 'Your answer didn’t go through. Tap it again.');
@@ -158,8 +194,44 @@ export default function TriviaRound() {
         <ThemedText type="small" themeColor="textSecondary">
           Only your best round of the week at each taproom counts. The brewery’s score is the average of its top ten players.
         </ThemedText>
+        {roundNo === 1 && round2At && (
+          <View style={{ backgroundColor: theme.backgroundSelected, borderRadius: 12, padding: 12, gap: 6, alignItems: 'center' }}>
+            {postWait > 0 ? (
+              <>
+                <ThemedText style={{ fontWeight: 700 }}>Round 2 opens in</ThemedText>
+                <ThemedText style={{ fontSize: 34, lineHeight: 40, fontWeight: 800, fontVariant: ['tabular-nums'] }}>{mmss(postWait)}</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">Stick around. Your better round counts.</ThemedText>
+              </>
+            ) : (
+              <View style={{ alignSelf: 'stretch' }}>
+                <Button label="Play round 2" onPress={() => router.replace({ pathname: '/trivia', params: { venueId, venue, r: String(Date.now()) } })} />
+              </View>
+            )}
+          </View>
+        )}
         <Button label="See leaderboards" onPress={() => router.replace({ pathname: '/trivia-board', params: { venueId, venue } })} />
         <Button kind="quiet" label="Done" onPress={() => router.back()} />
+      </Screen>
+    );
+  }
+
+  // Halftime ------------------------------------------------------------------------------------
+  if (half) {
+    return (
+      <Screen tabs={false}>
+        <Animated.View entering={FadeIn} style={{ alignItems: 'center', gap: 6, paddingVertical: 28 }}>
+          <Eyebrow>HALFTIME</Eyebrow>
+          <ThemedText style={{ fontSize: 56, lineHeight: 64, fontWeight: 800, color: theme.amberInk, fontVariant: ['tabular-nums'] }}>
+            {half.score}
+          </ThemedText>
+          <ThemedText style={{ fontWeight: 700 }}>{half.correct} of 5 right so far</ThemedText>
+          <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>
+            {half.players_here > 1
+              ? `That would be #${half.rank_here} of ${half.players_here} here this week.`
+              : 'You’d be the first on the board here this week.'}
+          </ThemedText>
+          <ThemedText type="small" themeColor="textSecondary" style={{ paddingTop: 12 }}>Question 6 coming up…</ThemedText>
+        </Animated.View>
       </Screen>
     );
   }
@@ -178,18 +250,26 @@ export default function TriviaRound() {
           <View style={{ backgroundColor: theme.backgroundSelected, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 3 }}>
             <ThemedText type="smallBold">{q.category}</ThemedText>
           </View>
-          <ThemedText type="small" themeColor="textSecondary">Question {q.n} of 10{reveal ? '' : ` · ${secs}s`}</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">Question {q.n} of 10{reveal || !q.options ? '' : ` · ${secs}s`}</ThemedText>
         </View>
         <View style={{ height: 10, backgroundColor: theme.backgroundSelected, borderRadius: 99, overflow: 'hidden' }}>
           <Animated.View style={[{ height: '100%', backgroundColor: low ? theme.closed : theme.amber }, barStyle]} />
         </View>
         <ThemedText style={{ fontSize: 21, lineHeight: 27, fontWeight: 800 }}>{q.question}</ThemedText>
+        {!q.options && (
+          <Animated.View entering={FadeIn} style={{ gap: 10 }}>
+            {[0, 1, 2, 3].map((i) => (
+              <View key={i} style={{ borderWidth: 2, borderRadius: 14, minHeight: 56, borderColor: theme.line, backgroundColor: theme.backgroundSelected, opacity: 0.5 }} />
+            ))}
+          </Animated.View>
+        )}
         <View style={{ gap: 10 }}>
-          {q.options.map((o, i) => {
+          {(q.options ?? []).map((o, i) => {
             const right = reveal && i === reveal.right;
             const wrong = reveal && i === reveal.choice && i !== reveal.right;
             return (
-              <Pressable key={i} accessibilityRole="button" disabled={!!reveal} onPress={() => answer(i)}
+              <Animated.View key={i} entering={FadeIn.delay(i * 70)}>
+              <Pressable accessibilityRole="button" disabled={!!reveal} onPress={() => answer(i)}
                 style={({ pressed }) => ({
                   borderWidth: 2, borderRadius: 14, padding: 14, minHeight: 56, justifyContent: 'center',
                   borderColor: right ? theme.open : wrong ? theme.closed : pressed ? theme.amber : theme.line,
@@ -197,12 +277,19 @@ export default function TriviaRound() {
                 })}>
                 <ThemedText style={{ fontSize: 17, fontWeight: 600 }}>{o}</ThemedText>
               </Pressable>
+              </Animated.View>
             );
           })}
         </View>
         <ThemedText accessibilityLiveRegion="polite" style={{ textAlign: 'center', fontSize: 26, lineHeight: 32, fontWeight: 800, minHeight: 34 }}>
           {reveal ? (reveal.points > 0 ? `+${reveal.points}` : reveal.choice === null ? 'Time’s up' : 'No points') : ''}
         </ThemedText>
+        {reveal?.fact ? (
+          <Animated.View entering={FadeIn} style={{ backgroundColor: theme.backgroundSelected, borderRadius: 12, padding: 12, gap: 2 }}>
+            <ThemedText type="smallBold">Did you know?</ThemedText>
+            <ThemedText type="small">{reveal.fact}</ThemedText>
+          </Animated.View>
+        ) : null}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <ThemedText themeColor="textSecondary">Score</ThemedText>
           <ThemedText style={{ fontWeight: 800 }}>{score}</ThemedText>
@@ -222,8 +309,8 @@ export default function TriviaRound() {
       </View>
       {st.theme?.description ? <ThemedText themeColor="textSecondary">{st.theme.description}</ThemedText> : null}
       <ThemedText>
-        10 questions, 15 seconds each. 100 points for a right answer, up to 50 more for speed. Once you start,
-        the round counts, so don’t leave halfway.
+        10 questions. Each one shows for a moment before the answers appear, then you have 15 seconds. 100 points for a right answer, up to 50 more for speed. Once you start,
+        the round counts, so don’t leave halfway. You get two rounds here a day, and your best one counts.
       </ThemedText>
       {st.needs_name && (
         <View style={{ gap: 8 }}>
@@ -238,7 +325,11 @@ export default function TriviaRound() {
           </View>
         </View>
       )}
-      <Button label={busy ? 'Starting…' : 'Start'} onPress={start} disabled={busy || !nameOk || st.played_today} />
+      {preWait > 0 && (
+        <ThemedText style={{ fontWeight: 700, textAlign: 'center' }}>Round 2 opens in {mmss(preWait)}</ThemedText>
+      )}
+      <Button label={busy ? 'Starting…' : st.rounds_today === 1 ? 'Start round 2' : 'Start'} onPress={start}
+        disabled={busy || !nameOk || st.played_today || preWait > 0} />
       <Button kind="quiet" label="Back" onPress={() => router.back()} />
     </Screen>
   );
