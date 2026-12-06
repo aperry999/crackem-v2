@@ -73,6 +73,9 @@ function textOf(v: Venue, key: (typeof TEXT_FIELDS)[number]['key']) {
   return ((v as Record<string, unknown>)[key] as string | null) ?? '';
 }
 
+
+/** Starting prizes when a brewery turns Spin Day on; they can edit them before saving. */
+const SPIN_DEFAULT = '$1 off | 4\nFree sticker | 4\nNext time! | 5 | no prize';
 export default function EditListing() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
@@ -318,14 +321,17 @@ export default function EditListing() {
       <ThemedText themeColor="textSecondary" type="small">
         One free spin of a prize wheel for anyone at the brewery on its spin day. The brewery picks the day and the prizes.
       </ThemedText>
-      {chips([['on', 'On'], ['off', 'Off']], spinOn ? 'on' : 'off', (v: string) => setSpinOn(v === 'on'), 'Spin Day')}
+      {chips([['on', 'On'], ['off', 'Off']], spinOn ? 'on' : 'off', (v: string) => {
+        setSpinOn(v === 'on');
+        if (v === 'on' && !spinText.trim()) setSpinText(SPIN_DEFAULT);   // start from the sample wheel
+      }, 'Spin Day')}
       {spinOn && (
         <>
           {chips(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => [String(i), d] as [string, string]), String(spinDow), (v: string) => setSpinDow(Number(v)), 'Spin day')}
           <ThemedText type="small" nativeID="lbl-spin">Prizes, one per line: name | how likely (1–10) | “no prize” for a miss</ThemedText>
           <TextInput accessibilityLabelledBy="lbl-spin" style={[input, { minHeight: 150, textAlignVertical: 'top' }, badSpin && { borderColor: theme.amberInk }]}
             multiline value={spinText} onChangeText={setSpinText} autoCorrect={false}
-            placeholder={'$1 off | 4\nFree sticker | 4\nNext time! | 5 | no prize'} placeholderTextColor={theme.textSecondary} />
+            placeholder={SPIN_DEFAULT} placeholderTextColor={theme.textSecondary} />
           {badSpin && <ThemedText themeColor="amberInk" type="small">The wheel needs 3 to 8 prizes.</ThemedText>}
         </>
       )}
