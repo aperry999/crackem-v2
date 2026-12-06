@@ -102,7 +102,7 @@ export default function EditListing() {
 
   // Spin Day: on/off, the brewery's day, and its prizes, one per line: "label | weight | no prize".
   const [spinOn, setSpinOn] = useState(false);
-  const [spinDow, setSpinDow] = useState(2);
+  const [spinDays, setSpinDays] = useState<number[]>([2]);
   const [spinText, setSpinText] = useState('');
   const [spinBefore, setSpinBefore] = useState('');
 
@@ -117,9 +117,10 @@ export default function EditListing() {
     adminGetSpin(id).then((sp) => {
       const t = (sp?.prizes ?? []).map((p) => [p.label, p.weight ?? 1, p.no_prize ? 'no prize' : ''].filter((x) => x !== '').join(' | ')).join('\n');
       setSpinOn(!!sp?.active);
-      setSpinDow(sp?.spin_dow ?? 2);
+      const d = sp?.spin_days ?? [sp?.spin_dow ?? 2];
+      setSpinDays(d);
       setSpinText(t);
-      setSpinBefore(JSON.stringify([!!sp?.active, sp?.spin_dow ?? 2, t]));
+      setSpinBefore(JSON.stringify([!!sp?.active, d, t]));
     }).catch(() => {});
     getVenue(id).then(load).catch((e) => Alert.alert('Couldn’t open it', e instanceof Error ? e.message : String(e)));
     adminGetIncentive(id).then((i) => {
@@ -138,8 +139,8 @@ export default function EditListing() {
     const [label, w, flag] = l.split('|').map((x) => x.trim());
     return { label, weight: Number(w) > 0 ? Number(w) : 1, ...(/^no/i.test(flag ?? '') ? { no_prize: true } : {}) };
   });
-  const spinChanged = JSON.stringify([spinOn, spinDow, spinText]) !== spinBefore;
-  const badSpin = spinOn && (spinPrizes.length < 3 || spinPrizes.length > 8 || spinPrizes.some((p) => !p.label));
+  const spinChanged = JSON.stringify([spinOn, spinDays, spinText]) !== spinBefore;
+  const badSpin = spinOn && (spinDays.length === 0 || spinPrizes.length < 3 || spinPrizes.length > 8 || spinPrizes.some((p) => !p.label));
 
   const badDays = useMemo(() => WEEK_DAYS.filter(([k]) => parseDayHours(days[k] ?? '') === null).map(([, d]) => d), [days]);
 
@@ -170,7 +171,7 @@ export default function EditListing() {
       if (Object.keys(edit).length) await adminUpdateVenue(id, edit);
       if (incChanged) await adminSetIncentive(id, inc.title.trim(), inc.details.trim(), incDays || 30);
       if (prize.trim() !== prizeBefore) await adminSetTriviaPrize(id, prize.trim());
-      if (spinChanged) await adminSetSpin(id, spinOn, spinDow, spinPrizes.length >= 3 ? spinPrizes : null);
+      if (spinChanged) await adminSetSpin(id, spinOn, spinDays.length ? spinDays : [2], spinPrizes.length >= 3 ? spinPrizes : null);
       router.back();
     } catch (e) {
       Alert.alert('Couldn’t save', e instanceof Error ? e.message : String(e));
@@ -319,7 +320,7 @@ export default function EditListing() {
 
       <Heading>Spin Day</Heading>
       <ThemedText themeColor="textSecondary" type="small">
-        One free spin of a prize wheel for anyone at the brewery on its spin day. The brewery picks the day and the prizes.
+        One free spin of a prize wheel for anyone at the brewery on its spin days. The brewery picks the days and the prizes.
       </ThemedText>
       {chips([['on', 'On'], ['off', 'Off']], spinOn ? 'on' : 'off', (v: string) => {
         setSpinOn(v === 'on');
@@ -327,12 +328,23 @@ export default function EditListing() {
       }, 'Spin Day')}
       {spinOn && (
         <>
-          {chips(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => [String(i), d] as [string, string]), String(spinDow), (v: string) => setSpinDow(Number(v)), 'Spin day')}
+          <ThemedText type="small">Spin days (pick one or more). Spin Day only shows on these days.</ThemedText>
+          <View accessibilityLabel="Spin days" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => {
+              const on = spinDays.includes(i);
+              return (
+                <Pressable key={d} accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={chip(on)}
+                  onPress={() => setSpinDays((s) => (on ? s.filter((x) => x !== i) : [...s, i].sort((a, b) => a - b)))}>
+                  <ThemedText type="smallBold">{d}</ThemedText>
+                </Pressable>
+              );
+            })}
+          </View>
           <ThemedText type="small" nativeID="lbl-spin">Prizes, one per line: name | how likely (1–10) | “no prize” for a miss</ThemedText>
           <TextInput accessibilityLabelledBy="lbl-spin" style={[input, { minHeight: 150, textAlignVertical: 'top' }, badSpin && { borderColor: theme.amberInk }]}
             multiline value={spinText} onChangeText={setSpinText} autoCorrect={false}
             placeholder={SPIN_DEFAULT} placeholderTextColor={theme.textSecondary} />
-          {badSpin && <ThemedText themeColor="amberInk" type="small">The wheel needs 3 to 8 prizes.</ThemedText>}
+          {badSpin && <ThemedText themeColor="amberInk" type="small">{spinDays.length === 0 ? 'Pick at least one spin day.' : 'The wheel needs 3 to 8 prizes.'}</ThemedText>}
         </>
       )}
 

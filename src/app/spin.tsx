@@ -78,7 +78,7 @@ export default function SpinScreen() {
       if (!r.ok) {
         setSpinning(false);
         const [t, b] = FAIL[r.reason] ?? FAIL.off;
-        return Alert.alert(t, r.reason === 'not_today' ? `Spin day here is ${st.day_name}.` : b);
+        return Alert.alert(t, r.reason === 'not_today' ? `Spin Day here is ${st.days}.` : b);
       }
       // Six turns, then stop with the winning slice under the pointer.
       const step = 360 / st.prizes.length;
@@ -181,16 +181,16 @@ export default function SpinScreen() {
                   <Button label="Show the bartender" onPress={() => setShowBar(true)} />
                 </>
           ) : (
-            <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>No prize this time. Come back next {st.day_name}.</ThemedText>
+            <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>No prize this time. Come back next Spin Day ({st.days}).</ThemedText>
           )}
         </Animated.View>
       ) : (
         <>
           <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>
-            One free spin per {st.day_name} at the brewery. Prizes are set by {venue}.
+            One free spin per Spin Day at the brewery ({st.days}). Prizes are set by {venue}.
           </ThemedText>
           <Button label={spinning ? 'Spinning…' : 'Spin the wheel'} onPress={spin} disabled={spinning || !st.can_spin} />
-          {!st.can_spin && !st.result && <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>Come back on {st.day_name}.</ThemedText>}
+          {!st.can_spin && !st.result && <ThemedText themeColor="textSecondary" style={{ textAlign: 'center' }}>Spin Day here is {st.days}.</ThemedText>}
         </>
       )}
       {resetButton}
