@@ -146,7 +146,7 @@ export default function VenueScreen() {
           kind={spin.can_spin ? 'primary' : 'quiet'}
           label={spin.result
             ? (spin.result.is_prize ? `🎡 You won ${spin.result.label}` : '🎡 You spun today')
-            : spin.can_spin ? `🎡 ${spin.day_name} Spin Day: spin the wheel` : `🎡 Spin Day is ${spin.day_name}s`}
+            : spin.is_day ? `🎡 ${spin.day_name} Spin Day: spin the wheel` : `🎡 Spin Day (${spin.days}): staff preview`}
           onPress={() => router.push({ pathname: '/spin', params: { venueId: id, venue: venue.name } })} />
       )}
       {trivia && <TriviaCard t={trivia} venueId={id} venueName={venue.name} signedIn={!!session} />}
