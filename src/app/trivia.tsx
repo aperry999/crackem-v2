@@ -2,6 +2,9 @@
 // the answers, so this screen only shows what it's handed and reports the tap.
 // Pacing: each question shows alone for 3 s before its answers (the server holds them back), the
 // reveal stays up longer with a "Did you know" fact, and there's a halftime check-in after question 5.
+// Fading answers (Aubrey, Dec 7): the player can pick and change their pick for the whole 15 s while
+// the wrong answers drop out one by one (5, 10, 15 s, from the server). Scored at 15 s on the final
+// pick; the speed bonus counts from when they settled on it.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, Switch, TextInput, View } from 'react-native';
@@ -10,7 +13,7 @@ import Animated, { FadeIn, Easing, useAnimatedStyle, useSharedValue, withTiming,
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Screen, Title } from '@/components/ui';
 import {
-  triviaAnswer, triviaHalftime, triviaNext, triviaResult, triviaSetName, triviaStart, triviaStatus,
+  triviaFinish, triviaHalftime, triviaNext, triviaPick, triviaResult, triviaSetName, triviaStart, triviaStatus,
   type TriviaResult, type TriviaStatus,
 } from '@/lib/api';
 import { feedback } from '@/lib/feedback';
@@ -19,6 +22,7 @@ import { mmss, useCountdown } from '@/hooks/use-countdown';
 import { useTheme } from '@/hooks/use-theme';
 
 type Q = { n: number; category: string; question: string; options: string[] | null; ms_left: number };
+const DROP_MS = [5000, 10000];   // the server drops a wrong answer at 5 s and 10 s (the last at 15 s)
 type Reveal = { choice: number | null; right: number; points: number; fact: string | null };
 type Half = { score: number; correct: number; rank_here: number; players_here: number };
 
@@ -60,6 +64,9 @@ export default function TriviaRound() {
   const answered = useRef(false);
   const [low, setLow] = useState(false);
   const [secs, setSecs] = useState(15);
+  const [pick, setPick] = useState<number | null>(null);
+  const [gone, setGone] = useState<number[]>([]);
+  const [pickOut, setPickOut] = useState(false);   // your pick was just dropped
 
   useEffect(() => {
     triviaStatus(venueId).then(setSt).catch(() => setSt(null));
@@ -70,11 +77,16 @@ export default function TriviaRound() {
   useEffect(() => {
     if (!q || !q.options || reveal) return;
     const end = Date.now() + q.ms_left;
+    const fetched = new Set<number>();
     const tick = setInterval(() => {
       const left = Math.max(0, end - Date.now());
       setSecs(Math.ceil(left / 1000));
       setLow(left < 5000);
-      if (left <= 0) { clearInterval(tick); answer(null); }
+      // Ask the server for the next dropped answer just after each drop time.
+      for (const at of DROP_MS) {
+        if (!fetched.has(at) && 15000 - left >= at + 150) { fetched.add(at); refreshGone(); }
+      }
+      if (left <= 0) { clearInterval(tick); finish(); }
     }, 100);
     return () => clearInterval(tick);
   }, [q, reveal]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -115,6 +127,9 @@ export default function TriviaRound() {
     }
     answered.current = false;
     setReveal(null);
+    setPick(nq.pick ?? null);
+    setGone(nq.gone ?? []);
+    setPickOut(false);
     setQ(nq);
     setSecs(Math.ceil(nq.ms_left / 1000));
     if (!nq.options) {
@@ -130,13 +145,53 @@ export default function TriviaRound() {
   // A dropped connection between questions: try again shortly rather than strand the round.
   const retry = (rid: number) => () => { timer.current = setTimeout(() => next(rid).catch(retry(rid)), 1500); };
 
-  async function answer(choice: number | null) {
+  function applyGone(g: number[]) {
+    setGone(g);
+    setPick((p) => {
+      if (p != null && g.includes(p)) { setPickOut(true); feedback('tap'); return null; }
+      return p;
+    });
+  }
+
+  async function refreshGone() {
+    if (!round) return;
+    try {
+      const nq = await triviaNext(round);
+      if (!nq.done && q && nq.n === q.n) applyGone(nq.gone ?? []);
+    } catch { /* the next drop or the finish will catch up */ }
+  }
+
+  // Tap an answer: it becomes your pick (you can change it until time runs out).
+  async function choose(i: number) {
+    if (!q || !round || answered.current || gone.includes(i) || pick === i) return;
+    const before = pick;
+    setPick(i);
+    setPickOut(false);
+    feedback('tap');
+    try {
+      const r = await triviaPick(round, q.n, i);
+      if (!r.ok) { setPick(r.reason === 'gone' ? (r.pick ?? null) : before); }
+      applyGone(r.gone ?? []);
+    } catch {
+      setPick(before);
+      Alert.alert('Connection problem', 'Your pick didn’t go through. Tap it again.');
+    }
+  }
+
+  // 15 s: the server scores the final pick and shows the answer.
+  async function finish() {
     if (!q || !round || answered.current) return;
     answered.current = true;
     cancelAnimation(bar);
     try {
-      const r = await triviaAnswer(round, q.n, choice);
-      setReveal({ choice, right: r.right_index, points: r.points, fact: r.fact ?? null });
+      const r = await triviaFinish(round, q.n);
+      if ('wait_ms' in r) {
+        answered.current = false;
+        timer.current = setTimeout(() => finish(), Math.max(100, r.wait_ms + 50));
+        return;
+      }
+      setGone([0, 1, 2, 3].filter((i) => i !== r.right_index));
+      setReveal({ choice: r.choice, right: r.right_index, points: r.points, fact: r.fact ?? null });
       setScore(r.score);
       setDots((d) => d.map((x, i) => (i === q.n - 1 ? r.points > 0 : x)));
       feedback(r.points > 0 ? 'repeat' : 'tap');
@@ -150,9 +205,9 @@ export default function TriviaRound() {
       } else {
         timer.current = setTimeout(() => next(round).catch(retry(round)), wait);
       }
-    } catch (e) {
+    } catch {
       answered.current = false;
-      Alert.alert('Connection problem', 'Your answer didn’t go through. Tap it again.');
+      timer.current = setTimeout(() => finish(), 1500);
     }
   }
 
@@ -265,24 +320,38 @@ export default function TriviaRound() {
         )}
         <View style={{ gap: 10 }}>
           {(q.options ?? []).map((o, i) => {
-            const right = reveal && i === reveal.right;
-            const wrong = reveal && i === reveal.choice && i !== reveal.right;
+            const right = !!reveal && i === reveal.right;
+            const wrong = !!reveal && i === reveal.choice && i !== reveal.right;
+            const out = gone.includes(i) && !right;
+            const mine = !reveal && pick === i;
             return (
               <Animated.View key={i} entering={FadeIn.delay(i * 70)}>
-              <Pressable accessibilityRole="button" disabled={!!reveal} onPress={() => answer(i)}
-                style={({ pressed }) => ({
-                  borderWidth: 2, borderRadius: 14, padding: 14, minHeight: 56, justifyContent: 'center',
-                  borderColor: right ? theme.open : wrong ? theme.closed : pressed ? theme.amber : theme.line,
-                  backgroundColor: right ? theme.open + '22' : wrong ? theme.closed + '1f' : theme.backgroundElement,
-                })}>
-                <ThemedText style={{ fontSize: 17, fontWeight: 600 }}>{o}</ThemedText>
-              </Pressable>
+                <Dissolve out={out && !wrong}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ selected: mine, disabled: out || !!reveal }}
+                    disabled={!!reveal || out} onPress={() => choose(i)}
+                    style={({ pressed }) => ({
+                      borderWidth: 2, borderRadius: 14, padding: 14, minHeight: 56, justifyContent: 'center',
+                      borderColor: right ? theme.open : wrong ? theme.closed : mine || pressed ? theme.amber : theme.line,
+                      backgroundColor: right ? theme.open + '22' : wrong ? theme.closed + '1f' : mine ? theme.amber + '26' : theme.backgroundElement,
+                    })}>
+                    <ThemedText style={{ fontSize: 17, fontWeight: mine || right ? 800 : 600, textDecorationLine: out ? 'line-through' : 'none' }}>
+                      {mine ? '✓ ' : ''}{o}
+                    </ThemedText>
+                  </Pressable>
+                </Dissolve>
               </Animated.View>
             );
           })}
         </View>
+        {q.options && !reveal && (
+          <ThemedText type="small" themeColor={pickOut ? 'closed' : 'textSecondary'} style={{ textAlign: 'center' }}>
+            {pickOut ? 'Your pick was wrong. Choose again!'
+              : pick == null ? 'Tap an answer. Wrong ones drop out as time runs.'
+              : 'You can still change your pick. The sooner you settle, the more points.'}
+          </ThemedText>
+        )}
         <ThemedText accessibilityLiveRegion="polite" style={{ textAlign: 'center', fontSize: 26, lineHeight: 32, fontWeight: 800, minHeight: 34 }}>
-          {reveal ? (reveal.points > 0 ? `+${reveal.points}` : reveal.choice === null ? 'Time’s up' : 'No points') : ''}
+          {reveal ? (reveal.points > 0 ? `+${reveal.points}` : reveal.choice === null ? 'No pick' : 'No points') : ''}
         </ThemedText>
         {reveal?.fact ? (
           <Animated.View entering={FadeIn} style={{ backgroundColor: theme.backgroundSelected, borderRadius: 12, padding: 12, gap: 2 }}>
@@ -309,7 +378,8 @@ export default function TriviaRound() {
       </View>
       {st.theme?.description ? <ThemedText themeColor="textSecondary">{st.theme.description}</ThemedText> : null}
       <ThemedText>
-        10 questions. Each one shows for a moment before the answers appear, then you have 15 seconds. 100 points for a right answer, up to 50 more for speed. Once you start,
+        10 questions. Each one shows for a moment before the answers appear, then you have 15 seconds. Wrong answers drop out one by one,
+        and you can change your pick until time runs out. 100 points for a right answer, up to 50 more for settling on it fast. Once you start,
         the round counts, so don’t leave halfway. You get two rounds here a day, and your best one counts.
       </ThemedText>
       {st.needs_name && (
@@ -333,4 +403,12 @@ export default function TriviaRound() {
       <Button kind="quiet" label="Back" onPress={() => router.back()} />
     </Screen>
   );
+}
+
+// A wrong answer dropping out: fades and shrinks a little, stays in place so nothing jumps.
+function Dissolve({ out, children }: { out: boolean; children: React.ReactNode }) {
+  const v = useSharedValue(1);
+  useEffect(() => { v.value = withTiming(out ? 0.2 : 1, { duration: out ? 700 : 150 }); }, [out, v]);
+  const style = useAnimatedStyle(() => ({ opacity: v.value, transform: [{ scale: 0.96 + 0.04 * v.value }] }));
+  return <Animated.View style={style}>{children}</Animated.View>;
 }
