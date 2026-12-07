@@ -35,6 +35,7 @@ export default function RootLayout() {
         <Stack.Screen name="splash-admin" />
         <Stack.Screen name="trivia-admin" />
         <Stack.Screen name="trivia-activity" />
+        <Stack.Screen name="offhours" />
         <Stack.Screen name="trivia" options={{ gestureEnabled: false }} />
         <Stack.Screen name="trivia-board" />
       </Stack>

@@ -101,6 +101,7 @@ function Account({ email }: { email: string }) {
       {admin && <Button kind="quiet" label="Opening screen quotes ›" onPress={() => router.push('/splash-admin')} />}
       {admin && <Button kind="quiet" label="Trivia questions ›" onPress={() => router.push('/trivia-admin')} />}
       {admin && <Button kind="quiet" label="Trivia activity ›" onPress={() => router.push('/trivia-activity')} />}
+      {admin && <Button kind="quiet" label="Off-hours check-ins ›" onPress={() => router.push('/offhours')} />}
       <ThemedText>{email}</ThemedText>
       <Button kind="quiet" label="Sign out" onPress={() => supabase.auth.signOut()} />
       <Button kind="quiet" label="Delete my account" onPress={() =>
