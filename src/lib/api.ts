@@ -565,4 +565,16 @@ export type TriviaActivity = {
 export async function triviaActivity(days = 14) {
   return unwrap(await supabase.rpc('trivia_activity', { p_days: days })) as TriviaActivity;
 }
+export type OffHoursFlag = {
+  user_id: string; who: string; venue_id: string; venue: string; tz: string;
+  count: number; last_at: string; recent: string[]; others_here: number;
+};
+export type OffHours = {
+  days: number; total: number; flags: OffHoursFlag[];
+  venues: { venue_id: string; venue: string; people: number; count: number; last_at: string }[];
+};
+/** Staff: people checking in 3+ times while a venue's listed hours say it's closed. */
+export async function adminOffHours(days = 90) {
+  return unwrap(await supabase.rpc('admin_offhours_checkins', { p_days: days })) as OffHours;
+}
 export const triviaTvUrl = (venueId: string) => `https://crackem-support.pages.dev/tv/?v=${encodeURIComponent(venueId)}`;
