@@ -11,7 +11,8 @@ each one again after 30 days. From each site:
   logo         uploaded to Storage logos/<id>.png unless one is already there (venue_logos)
 
 Signs a brewery may be gone go to venue_site_flags for review; nothing is closed here:
-  unreachable     the site failed on this visit and the one before
+  unreachable     the web address no longer exists (first visit), or the site failed on this
+                  visit and the one before
   parked_domain   the address redirects to a domain-sale / parking page
   closed          the site says the brewery closed for good (Claude, with the words)
   other_business  the site is now about something else (Claude, with the words)
@@ -136,6 +137,32 @@ def _fetch(url, limit):
         return None, None, (str(getattr(e, "reason", "")) or str(e))[:120]
 
 
+DEAD_PREFIX = "address gone: "
+DEAD = re.compile(r"Name or service not known|nodename nor servname|getaddrinfo failed|No address associated|NXDOMAIN", re.I)
+
+
+def dead_address(err):
+    """True when the site's name doesn't resolve (the domain is gone), not a timeout or a refusal."""
+    return bool(err and DEAD.search(err))
+
+
+def confirm_dead(url, err):
+    """A name error is only trusted over https (the cloud proxy reports a failed plain http://
+    request as one too), and only after www. fails as well. Returns fetch()'s triple: the page
+    if a variant answers, else the error, with DEAD_PREFIX when the address is really gone."""
+    host = urllib.parse.urlparse(url).netloc.lower()
+    bare = host.removeprefix("www.")
+    errs = []
+    for h in dict.fromkeys([host, bare, "www." + bare]):
+        html, final, e = _fetch(f"https://{h}/", 3_000_000)
+        if html is not None:
+            return html, final, None
+        errs.append(e)
+    if all(dead_address(e) for e in errs):
+        return None, None, DEAD_PREFIX + err
+    return None, None, next((e for e in errs if not dead_address(e)), err)
+
+
 def normalize(url):
     url = (url or "").strip()
     if url and not re.match(r"https?://", url, re.I):
@@ -186,10 +213,15 @@ def read_venue(v, client, logos=True, usage=None):
     prev = v.get("site_check") or {}
     row = {"id": v["id"], "reachable": False, "check": {"url": url, "at": dt.date.today().isoformat()}, "flags": []}
     html, final, err = fetch(url)
+    if html is None and dead_address(err):
+        html, final, err = confirm_dead(url, err)
     if html is None:
         fails = int(prev.get("fails") or 0) + 1
         row["check"].update(error=err, fails=fails)
-        if fails >= 2 and err != "robots.txt disallows":
+        if err.startswith(DEAD_PREFIX):
+            # The name no longer exists at all: a strong sign the brewery is gone, flag on the first visit.
+            row["flags"].append({"kind": "unreachable", "detail": f"web address no longer exists ({err[len(DEAD_PREFIX):]})", "url": url})
+        elif fails >= 2 and err != "robots.txt disallows":
             row["flags"].append({"kind": "unreachable", "detail": f"{err} ({fails} visits in a row)", "url": url})
         return row
     row["reachable"] = True
