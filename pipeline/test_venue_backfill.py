@@ -109,6 +109,29 @@ class Visit(unittest.TestCase):
         row, _ = self.run_visit({}, answer(), dict(VENUE, site_check={"fails": 1}))
         self.assertEqual(row["flags"][0]["kind"], "unreachable")
 
+    def test_dead_address_flagged_on_first_miss(self):
+        dead = (None, None, "[Errno -2] Name or service not known")
+        with mock.patch.object(vb, "_fetch", lambda u, limit: dead):
+            row, _ = self.run_visit({"sunnypines.beer": dead}, answer())
+        self.assertFalse(row["reachable"])
+        self.assertEqual(row["flags"][0]["kind"], "unreachable")
+        self.assertIn("no longer exists", row["flags"][0]["detail"])
+
+    def test_http_only_name_error_is_not_dead(self):
+        # the cloud proxy turns a plain http:// failure into a name error; https answers "refused"
+        dead = (None, None, "[Errno -2] Name or service not known")
+        with mock.patch.object(vb, "_fetch", lambda u, limit: (None, None, "[Errno 111] Connection refused")):
+            row, _ = self.run_visit({"sunnypines.beer": dead}, answer())
+        self.assertEqual(row["flags"], [])
+        self.assertIn("refused", row["check"]["error"])
+
+    def test_dead_bare_domain_tries_www(self):
+        dead = (None, None, "[Errno -2] Name or service not known")
+        www = lambda u, limit: (HOME, u, None) if "//www." in u else dead
+        with mock.patch.object(vb, "_fetch", www):
+            row, _ = self.run_visit({"sunnypines.beer": dead}, answer())
+        self.assertTrue(row["reachable"])
+        self.assertEqual(row["flags"], [])
 
 if __name__ == "__main__":
     unittest.main()
