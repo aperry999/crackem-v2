@@ -113,7 +113,18 @@ _lock = threading.Lock()
 # ---------------------------------------------------------------- fetching
 
 def fetch(url, limit=3_000_000):
-    """(html, final url, None) or (None, None, error)."""
+    """(html, final url, None) or (None, None, error).
+
+    A plain http:// site is tried over https:// first: the cloud network proxy only
+    carries HTTPS, so a direct http:// request fails there with a DNS error."""
+    if url.lower().startswith("http://"):
+        got = _fetch("https://" + url[7:], limit)
+        if got[0] is not None:
+            return got
+    return _fetch(url, limit)
+
+
+def _fetch(url, limit):
     if not allowed(url):
         return None, None, "robots.txt disallows"
     try:
