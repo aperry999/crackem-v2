@@ -489,7 +489,7 @@ export type TriviaStatus = {
 export type TriviaTheme = { week_of: string; theme: string; description: string | null };
 export type TriviaQuestion =
   | { done: true }
-  | { done: false; n: number; category: string; question: string; options: string[] | null; read_ms: number; ms_left: number };
+  | { done: false; n: number; category: string; question: string; options: string[] | null; read_ms: number; ms_left: number; gone?: number[]; pick?: number | null };
 export type TriviaResult = {
   score: number; correct: number; new_best: boolean; here_rank: number; here_players: number;
   city_rank: number | null; city_rank_before: number | null; city: string;
@@ -517,6 +517,16 @@ export async function triviaNext(round: number) {
 export async function triviaAnswer(round: number, n: number, choice: number | null) {
   return unwrap(await supabase.rpc('trivia_answer', { p_round: round, p_n: n, p_choice: choice })) as
     { right_index: number; points: number; score: number; fact?: string | null };
+}
+/** Pick or change an answer while the clock runs; returns the wrong answers dropped so far. */
+export async function triviaPick(round: number, n: number, choice: number) {
+  return unwrap(await supabase.rpc('trivia_pick', { p_round: round, p_n: n, p_choice: choice })) as
+    { ok: boolean; reason?: 'gone' | 'closed'; pick?: number | null; gone: number[] };
+}
+/** At 15 s: score the final pick. wait_ms when called a little early. */
+export async function triviaFinish(round: number, n: number) {
+  return unwrap(await supabase.rpc('trivia_finish', { p_round: round, p_n: n })) as
+    { wait_ms: number } | { right_index: number; points: number; score: number; choice: number | null; fact?: string | null };
 }
 export async function triviaResult(round: number) {
   return unwrap(await supabase.rpc('trivia_result', { p_round: round })) as TriviaResult;
