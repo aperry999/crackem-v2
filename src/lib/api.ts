@@ -450,7 +450,7 @@ export async function placeTestVenue(lat: number, lon: number) {
 }
 
 /** Opening splash: brewery count, the quote list, and a message that replaces the quote when set. */
-export type SplashInfo = { breweries: number; quotes: string[]; message: string | null };
+export type SplashInfo = { breweries: number; quotes: string[]; message: string | null; trivia?: { week_of: string; theme: string }[] | null };
 export async function splashInfo() {
   return unwrap(await supabase.rpc('splash_info')) as SplashInfo;
 }
