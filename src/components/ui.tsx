@@ -1,7 +1,9 @@
 import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
-import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View, type ScrollViewProps, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, type ScrollViewInstance, type ScrollViewProps, type ViewStyle,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -10,26 +12,57 @@ import type { Tier } from '@/lib/api';
 import { TIER_LABEL } from '@/lib/format';
 import { useTheme } from '@/hooks/use-theme';
 
+// Every screen scrolls inside this. When the keyboard opens, the screen shrinks above it and the
+// box being typed in scrolls into view (Aubrey, Dec 11: the keyboard was covering input boxes).
 export function Screen({ children, tabs = true, refreshControl }: {
   children: ReactNode; tabs?: boolean; refreshControl?: ScrollViewProps['refreshControl'];
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const scroll = useRef<ScrollViewInstance>(null);
+  const [kb, setKb] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => {
+      setKb(true);
+      // After the layout settles, bring the focused box (its bottom, for tall boxes) into view.
+      setTimeout(() => {
+        const input = TextInput.State.currentlyFocusedInput?.();
+        const sv = scroll.current;
+        if (!input || !sv) return;
+        const node = sv.getInnerViewNode?.() ?? sv;
+        try {
+          input.measureLayout(node as never, (_x: number, y: number, _w: number, h: number) => {
+            sv.scrollTo({ y: Math.max(0, y + h - 220), animated: true });
+          }, () => {});
+        } catch {}
+      }, Platform.OS === 'ios' ? 350 : 120);
+    });
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKb(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
   return (
-    <ScrollView
-      refreshControl={refreshControl}
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={{
-        paddingTop: insets.top + 16,
-        paddingBottom: insets.bottom + (tabs ? BottomTabInset : 0) + 24,
-        paddingHorizontal: 18,
-        gap: 18,
-        width: '100%',
-        maxWidth: MaxContentWidth,
-        alignSelf: 'center',
-      }}>
-      {children}
-    </ScrollView>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior="padding">
+      <ScrollView
+        ref={scroll}
+        refreshControl={refreshControl}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        style={{ flex: 1, backgroundColor: theme.background }}
+        contentContainerStyle={{
+          paddingTop: insets.top + 16,
+          // While typing, the tab bar is hidden under the keyboard, so leave just a little room.
+          paddingBottom: kb ? 24 : insets.bottom + (tabs ? BottomTabInset : 0) + 24,
+          paddingHorizontal: 18,
+          gap: 18,
+          width: '100%',
+          maxWidth: MaxContentWidth,
+          alignSelf: 'center',
+        }}>
+        {children}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
