@@ -138,7 +138,8 @@ def miles(a, b, c, d):
 
 def city_centers(path):
     """Nightly cities (event-finder daily/markets.csv). Their registry is the only venue list
-    there, so Overture breweries within 50 miles stay hidden (status 'city_guide')."""
+    there, so Overture breweries within 50 miles stay hidden (status 'city_guide'), except ones
+    staff added or switched on in the app (added_by set), e.g. Hourglass District in Orlando."""
     import csv
     if not os.path.exists(path):
         return []
@@ -179,7 +180,7 @@ def main():
         loaded += rpc(url, key, "upsert_overture_venues", {"p_rows": venues[i:i + 500]}) or 0
     for i in range(0, len(in_city), 100):
         req = urllib.request.Request(
-            url.rstrip("/") + f"/rest/v1/venues?id=in.({','.join(in_city[i:i + 100])})", method="PATCH",
+            url.rstrip("/") + f"/rest/v1/venues?id=in.({','.join(in_city[i:i + 100])})&added_by=is.null", method="PATCH",
             data=json.dumps({"status": "city_guide"}).encode(),
             headers={"apikey": key, "Content-Type": "application/json", "Prefer": "return=minimal"})
         urllib.request.urlopen(req, timeout=60)
