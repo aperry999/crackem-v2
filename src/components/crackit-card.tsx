@@ -27,7 +27,7 @@ export function CrackitCard({ c, venueId, venueName, signedIn, here = null }: {
     <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ flex: 1, gap: 2 }}>
         <ThemedText style={{ fontSize: 17, lineHeight: 22, fontWeight: 800 }}>
-          🔤 Crack It{c.puzzle_no ? ` #${c.puzzle_no}` : ''}{c.theme ? ` · ${c.theme}` : ''}
+          🔤 Crack It{c.puzzle_no ? ` #${c.puzzle_no}` : ''} - a word guessing game{c.theme ? ` · ${c.theme}` : ''}
         </ThemedText>
         <ThemedText type="small" themeColor="textSecondary">{note}</ThemedText>
       </View>
