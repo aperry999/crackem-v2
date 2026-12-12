@@ -541,6 +541,17 @@ export async function triviaBoard(venueId: string) {
 export async function triviaSetName(name: string | null, hidden: boolean) {
   unwrap(await supabase.rpc('trivia_set_name', { p_name: name, p_hidden: hidden }));
 }
+export type BoardName = { mode: 'nickname' | 'name' | 'hidden'; nickname: string | null; name: string | null; shown_as: string | null };
+export async function myBoardName() {
+  return unwrap(await supabase.rpc('my_board_name')) as BoardName;
+}
+export async function nicknameAvailable(nickname: string) {
+  return unwrap(await supabase.rpc('nickname_available', { p_nickname: nickname })) as boolean;
+}
+/** Throws with a message to show (taken, too short, etc.). Null nickname/name keeps the saved one. */
+export async function setBoardName(mode: BoardName['mode'], nickname: string | null, name: string | null) {
+  return unwrap(await supabase.rpc('set_board_name', { p_mode: mode, p_nickname: nickname, p_name: name })) as BoardName;
+}
 export async function adminSetTriviaPrize(venueId: string, prize: string) {
   unwrap(await supabase.rpc('admin_set_trivia_prize', { p_venue: venueId, p_prize: prize }));
 }
