@@ -4,7 +4,7 @@ import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
-import { breweriesSupported, deleteMyAccount, flagOn, isAdmin, myBadges, placeTestVenue, sendCode, verifyCode, yearInReview, type MyBadges, type YearReview } from '@/lib/api';
+import { breweriesSupported, deleteMyAccount, myBoardName, nicknameAvailable, setBoardName, type BoardName, flagOn, isAdmin, myBadges, placeTestVenue, sendCode, verifyCode, yearInReview, type MyBadges, type YearReview } from '@/lib/api';
 import { BadgeCap } from '@/components/badge-cap';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 
@@ -94,6 +94,7 @@ function Account({ email }: { email: string }) {
       </Card>
       {badges && <BadgesRow b={badges} />}
       {year && year.visits > 0 && <YearCard y={year} />}
+      <BoardNameSetting />
       <Settings />
       {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}
       {admin && <Button kind="quiet" label="Put my test brewery here" onPress={() => putTestBrewery()} />}
@@ -216,5 +217,82 @@ function BadgesRow({ b }: { b: MyBadges }) {
       </View>
       <ThemedText themeColor="textSecondary" style={{ fontSize: 22 }}>›</ThemedText>
     </Card>
+  );
+}
+
+/** How you appear on leaderboards: a unique nickname, first name + last initial, or hidden. */
+function BoardNameSetting() {
+  const theme = useTheme();
+  const [saved, setSaved] = useState<BoardName | null>(null);
+  const [mode, setMode] = useState<BoardName['mode']>('name');
+  const [nick, setNick] = useState('');
+  const [name, setName] = useState('');
+  const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, fontSize: 17, color: theme.text, backgroundColor: theme.background };
+
+  useFocusEffect(useCallback(() => {
+    myBoardName().then((b) => { setSaved(b); setMode(b.mode); setNick(b.nickname ?? ''); setName(b.name ?? ''); }).catch(() => {});
+  }, []));
+
+  const changed = !!saved && (mode !== saved.mode || nick.trim() !== (saved.nickname ?? '') || name.trim() !== (saved.name ?? ''));
+
+  async function checkNick() {
+    const n = nick.trim();
+    if (!n || n === (saved?.nickname ?? '')) { setMsg(null); return; }
+    const ok = await nicknameAvailable(n).catch(() => null);
+    if (ok === true) setMsg({ text: `“${n}” is available.`, bad: false });
+    else if (ok === false) setMsg({ text: `“${n}” is taken or can’t be used. Try another.`, bad: true });
+  }
+
+  async function save() {
+    setBusy(true); setMsg(null);
+    try {
+      const b = await setBoardName(mode, nick.trim() || null, name.trim() || null);
+      setSaved(b); setNick(b.nickname ?? ''); setName(b.name ?? '');
+      setMsg({ text: b.shown_as ? `Saved. You’ll show as “${b.shown_as}”.` : 'Saved. Your name is hidden on leaderboards.', bad: false });
+    } catch (e) {
+      setMsg({ text: e instanceof Error ? e.message : String(e), bad: true });
+    } finally { setBusy(false); }
+  }
+
+  if (!saved) return null;
+  const options: { key: BoardName['mode']; label: string }[] = [
+    { key: 'nickname', label: 'Nickname' }, { key: 'name', label: 'Name and initial' }, { key: 'hidden', label: 'Hidden' },
+  ];
+  return (
+    <>
+      <Heading>Leaderboard name</Heading>
+      <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+        <ThemedText type="smallBold" nativeID="lbl-nick">Nickname</ThemedText>
+        <TextInput accessibilityLabelledBy="lbl-nick" style={input} value={nick} onChangeText={(t) => { setNick(t); setMsg(null); }}
+          onBlur={checkNick} placeholder="Pick a nickname" placeholderTextColor={theme.textSecondary}
+          autoCapitalize="none" autoCorrect={false} maxLength={20} />
+        <ThemedText type="small" themeColor="textSecondary">3 to 20 letters or numbers. No one else can use it.</ThemedText>
+        <ThemedText type="smallBold" nativeID="lbl-realname">Your name</ThemedText>
+        <TextInput accessibilityLabelledBy="lbl-realname" style={input} value={name} onChangeText={(t) => { setName(t); setMsg(null); }}
+          placeholder="First and last name" placeholderTextColor={theme.textSecondary} autoCapitalize="words" maxLength={40} />
+        <ThemedText type="smallBold" nativeID="lbl-show">Show me on leaderboards as</ThemedText>
+        <View accessibilityRole="radiogroup" accessibilityLabelledBy="lbl-show" style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {options.map((o) => {
+            const on = mode === o.key;
+            return (
+              <Pressable key={o.key} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => { setMode(o.key); setMsg(null); }}
+                style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 22, borderWidth: 1,
+                  borderColor: on ? theme.amber : theme.line, backgroundColor: on ? theme.amber : 'transparent' }}>
+                <ThemedText type="smallBold" style={on ? { color: '#1f1a14' } : undefined}>{o.label}</ThemedText>
+              </Pressable>
+            );
+          })}
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          {mode === 'nickname' ? `Boards show “${nick.trim() || 'your nickname'}”.`
+            : mode === 'name' ? 'Boards show your first name and last initial, like “Ana R.”'
+            : 'Your scores still count, but boards don’t show your name.'}
+        </ThemedText>
+        {msg && <ThemedText type="small" themeColor={msg.bad ? 'brand' : 'hop'}>{msg.text}</ThemedText>}
+        {changed && <Button label="Save" disabled={busy} onPress={save} />}
+      </Card>
+    </>
   );
 }

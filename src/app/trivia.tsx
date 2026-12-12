@@ -390,7 +390,7 @@ export default function TriviaRound() {
           <TextInput accessibilityLabelledBy="lbl-name" style={[input, hidden && { opacity: 0.5 }]} editable={!hidden}
             value={name} onChangeText={setName} placeholder="First and last name" placeholderTextColor={theme.textSecondary}
             autoCapitalize="words" maxLength={40} />
-          <ThemedText type="small" themeColor="textSecondary">Shown as first name and last initial, like “Ana R.”</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">Shown as first name and last initial, like “Ana R.” You can pick a nickname instead on the You tab.</ThemedText>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 44 }}>
             <ThemedText nativeID="lbl-hide">Don’t show my name</ThemedText>
             <Switch accessibilityLabelledBy="lbl-hide" value={hidden} onValueChange={setHidden} trackColor={{ true: theme.amber }} />
