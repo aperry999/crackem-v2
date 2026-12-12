@@ -582,3 +582,31 @@ export async function adminOffHours(days = 90) {
   return unwrap(await supabase.rpc('admin_offhours_checkins', { p_days: days })) as OffHours;
 }
 export const triviaTvUrl = (venueId: string) => `https://crackem-support.pages.dev/tv/?v=${encodeURIComponent(venueId)}`;
+
+// Crack It: daily five-letter word puzzle unlocked by a verified check-in (flag crack_it).
+export type CrackitStatus = {
+  has_puzzle: boolean; puzzle_no: number | null; theme: string | null; unlocked: boolean;
+  played: boolean; played_venue: string | null; played_here: boolean | null;
+  guesses: string[]; marks: string[]; solved: boolean; finished: boolean; answer: string | null;
+  hint_pos: number | null; hint_letter: string | null; hint_available: boolean;
+  streak: number; games: number; resets_at: string;
+};
+/** null when Crack It is off for this person. */
+export async function crackitStatus(venueId: string) {
+  return unwrap(await supabase.rpc('crackit_status', { p_venue: venueId })) as CrackitStatus | null;
+}
+export async function crackitStart(venueId: string, at: { lat: number; lon: number; mocked?: boolean }) {
+  return unwrap(await supabase.rpc('crackit_start', { p_venue: venueId, p_lat: at.lat, p_lon: at.lon, p_mocked: !!at.mocked })) as
+    | { ok: true; resumed: boolean }
+    | { ok: false; reason: 'signed_out' | 'off' | 'no_puzzle' | 'mock_location' | 'not_checked_in' | 'too_far' };
+}
+export async function crackitGuess(word: string) {
+  return unwrap(await supabase.rpc('crackit_guess', { p_word: word })) as
+    | { ok: true; mark: string; n: number; solved: boolean; finished: boolean; answer: string | null; streak: number | null }
+    | { ok: false; reason: 'off' | 'not_started' | 'finished' | 'five_letters' | 'not_a_word' };
+}
+export async function crackitHint() {
+  return unwrap(await supabase.rpc('crackit_hint', {})) as
+    | { ok: true; pos: number; letter: string }
+    | { ok: false; reason: string };
+}
