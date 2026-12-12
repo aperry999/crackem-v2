@@ -39,3 +39,13 @@ export async function currentFix(): Promise<Coords & { mocked: boolean }> {
   const p = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
   return { lat: p.coords.latitude, lon: p.coords.longitude, mocked: Boolean(p.mocked) };
 }
+
+/** A quick reading for showing or hiding things (not for check-ins): recent cached fix if under
+ *  2 minutes old, else a fresh balanced one. null when location is off. */
+export async function quickFix(): Promise<Coords | null> {
+  const { status } = await Location.getForegroundPermissionsAsync();
+  if (status !== 'granted') return null;
+  const last = await Location.getLastKnownPositionAsync({ maxAge: 120000 });
+  const p = last ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+  return { lat: p.coords.latitude, lon: p.coords.longitude };
+}

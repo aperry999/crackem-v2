@@ -14,8 +14,10 @@ const ordinal = (n: number) => `#${n}`;
 const weekLabel = (iso: string) =>
   new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
-export function TriviaCard({ t, venueId, venueName, signedIn }: {
+export function TriviaCard({ t, venueId, venueName, signedIn, here = null }: {
   t: TriviaStatus; venueId: string; venueName: string; signedIn: boolean;
+  /** false = this phone is more than 150 m away (Aubrey, Dec 12); null = not known yet. */
+  here?: boolean | null;
 }) {
   const theme = useTheme();
   const round2 = t.rounds_today === 1 && !t.played_today;
@@ -32,11 +34,12 @@ export function TriviaCard({ t, venueId, venueName, signedIn }: {
   // Collapsed by default (Aubrey, Dec 6): title + one compact action; stats, themes, prize and
   // leaderboards fold away behind "Show stats and leaderboards".
   const [open_, setOpen] = useState(false);
-  const canPlay = t.has_pool && !t.played_today && signedIn && t.checked_in && !(round2 && wait > 0);
+  const canPlay = t.has_pool && !t.played_today && signedIn && t.checked_in && !(round2 && wait > 0) && here !== false;
   const note = !t.has_pool ? 'This week’s questions aren’t in yet.'
     : t.played_today ? 'Played both rounds today. Come back tomorrow, or play at another taproom.'
     : !signedIn ? 'Sign in and check in here to play.'
     : !t.checked_in ? 'Check in here to play.'
+    : here === false ? 'You’re not at the brewery. Trivia plays inside the taproom.'
     : round2 && wait > 0 ? `Round 2 opens in ${mmss(wait)}`
     : null;
 
