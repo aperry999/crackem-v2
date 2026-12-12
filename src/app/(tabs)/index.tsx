@@ -14,7 +14,7 @@ import { useTheme } from '@/hooks/use-theme';
 const today = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
 export default function Today() {
-  const { coords, denied } = useLocation();
+  const { coords, denied, refresh } = useLocation();
   // Everyone opens on Near me; Events is a one-tap switch for this visit only.
   const [view, setView] = useState<'places' | 'events'>('places');
   const theme = useTheme();
@@ -23,7 +23,7 @@ export default function Today() {
   const searching = q.trim().length >= 2;
 
   return (
-    <Screen refreshControl={<RefreshControl refreshing={false} onRefresh={() => setReload((n) => n + 1)} />}>
+    <Screen refreshControl={<RefreshControl refreshing={false} onRefresh={() => { refresh(); setReload((n) => n + 1); }} />}>
       <View style={{ gap: 4 }}>
         <Image source={require('../../../assets/images/logo.png')} accessibilityLabel="Crackem"
           style={{ width: 150, height: 60, marginBottom: 6 }} resizeMode="contain" />

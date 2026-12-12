@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Linking, Platform, Pressable, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, RefreshControl, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
@@ -50,6 +50,7 @@ export default function VenueScreen() {
   const [spin, setSpin] = useState<SpinStatus | null>(null);
   const [trivia, setTrivia] = useState<TriviaStatus | null>(null);
   const [here, setHere] = useState<boolean | null>(null);
+  const [pull, setPull] = useState(0);   // pull to refresh: reload and read location fresh
   // On focus, so the page shows staff edits after Edit listing.
   useFocusEffect(useCallback(() => {
     setLoadError(null);
@@ -67,10 +68,10 @@ export default function VenueScreen() {
       setTrivia(t);
       // Only matters when Play could show: checked in here and rounds left today.
       if (t && t.checked_in && !t.played_today) {
-        quickFix().then((at) => (at ? triviaHere(id, at) : null)).then(setHere).catch(() => setHere(null));
+        quickFix(pull > 0).then((at) => (at ? triviaHere(id, at) : null)).then(setHere).catch(() => setHere(null));
       }
     }).catch(() => setTrivia(null));
-  }, [id, session]));
+  }, [id, session, pull]));
 
   async function onCheckIn() {
     if (!session) {
@@ -126,7 +127,7 @@ export default function VenueScreen() {
   const week = events.filter((e) => e.event_date !== today);
 
   return (
-    <Screen tabs={false}>
+    <Screen tabs={false} refreshControl={<RefreshControl refreshing={false} onRefresh={() => setPull((n) => n + 1)} />}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} style={{ minHeight: 44, justifyContent: 'center' }}>
         <ThemedText themeColor="amberInk">‹ Back</ThemedText>
       </Pressable>
