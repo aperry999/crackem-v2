@@ -506,6 +506,10 @@ export type TriviaBoard = {
 export async function triviaStatus(venueId: string) {
   return unwrap(await supabase.rpc('trivia_status', { p_venue: venueId })) as TriviaStatus | null;
 }
+/** True when this location is within 150 m of the brewery (same rule as starting a round). */
+export async function triviaHere(venueId: string, at: { lat: number; lon: number }) {
+  return unwrap(await supabase.rpc('trivia_here', { p_venue: venueId, p_lat: at.lat, p_lon: at.lon })) as boolean | null;
+}
 export async function triviaStart(venueId: string, at: { lat: number; lon: number; mocked?: boolean }) {
   return unwrap(await supabase.rpc('trivia_start', { p_venue: venueId, p_lat: at.lat, p_lon: at.lon, p_mocked: !!at.mocked })) as
     | { ok: true; round: number; round_no?: number }

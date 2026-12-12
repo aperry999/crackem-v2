@@ -13,11 +13,11 @@ import Animated, { FadeIn, Easing, useAnimatedStyle, useSharedValue, withTiming,
 import { ThemedText } from '@/components/themed-text';
 import { Button, Eyebrow, Screen, Title } from '@/components/ui';
 import {
-  triviaFinish, triviaHalftime, triviaNext, triviaPick, triviaResult, triviaSetName, triviaStart, triviaStatus,
+  triviaFinish, triviaHalftime, triviaNext, triviaPick, triviaResult, triviaHere, triviaSetName, triviaStart, triviaStatus,
   type TriviaResult, type TriviaStatus,
 } from '@/lib/api';
 import { feedback } from '@/lib/feedback';
-import { currentFix } from '@/lib/use-location';
+import { currentFix, quickFix } from '@/lib/use-location';
 import { mmss, useCountdown } from '@/hooks/use-countdown';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -67,9 +67,11 @@ export default function TriviaRound() {
   const [pick, setPick] = useState<number | null>(null);
   const [gone, setGone] = useState<number[]>([]);
   const [pickOut, setPickOut] = useState(false);   // your pick was just dropped
+  const [here, setHere] = useState<boolean | null>(null);   // false = more than 150 m away
 
   useEffect(() => {
     triviaStatus(venueId).then(setSt).catch(() => setSt(null));
+    quickFix().then((at) => (at ? triviaHere(venueId, at) : null)).then(setHere).catch(() => setHere(null));
     return () => { if (timer.current) clearTimeout(timer.current); };
   }, [venueId]);
 
@@ -395,11 +397,14 @@ export default function TriviaRound() {
           </View>
         </View>
       )}
+      {here === false && (
+        <ThemedText style={{ fontWeight: 700, textAlign: 'center' }}>You’re not at the brewery. Trivia plays inside the taproom.</ThemedText>
+      )}
       {preWait > 0 && (
         <ThemedText style={{ fontWeight: 700, textAlign: 'center' }}>Round 2 opens in {mmss(preWait)}</ThemedText>
       )}
       <Button label={busy ? 'Starting…' : st.rounds_today === 1 ? 'Start round 2' : 'Start'} onPress={start}
-        disabled={busy || !nameOk || st.played_today || preWait > 0} />
+        disabled={busy || !nameOk || st.played_today || preWait > 0 || here === false} />
       <Button kind="quiet" label="Back" onPress={() => router.back()} />
     </Screen>
   );
