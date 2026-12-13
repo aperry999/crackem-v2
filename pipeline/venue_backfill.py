@@ -9,6 +9,9 @@ each one again after 30 days. From each site:
   menu, taps   food menu and tap list links (venue_links.links)
   email        the public address (venue_links.email; never replaces one the brewery gave us)
   logo         uploaded to Storage logos/<id>.png unless one is already there (venue_logos)
+  instagram    the handle the site links to (kept only when the venue has none yet); after the
+               batch, up to --ig-catchup venues checked before this existed get their home page
+               re-read for it, without Claude
 
 Signs a brewery may be gone go to venue_site_flags for review; nothing is closed here:
   unreachable     the web address no longer exists (first visit), or the site failed on this
@@ -192,6 +195,30 @@ def keep_lines(soup):
     return ("schema.org: " + "\n".join(ld) + "\n" if ld else "") + head + "\n...\n" + picked
 
 
+IG_LINK = re.compile(r"https?://(?:www\.|m\.)?instagram\.com/([A-Za-z0-9._]{1,30})/?(?:[?#].*)?$", re.I)
+IG_NOT_A_PROFILE = {"p", "reel", "reels", "tv", "explore", "stories", "accounts", "about", "developer",
+                    "legal", "direct", "web", "share", "instagram"}
+# accounts that show up in site templates and embeds rather than as the brewery's own
+IG_PLATFORMS = {"squarespace", "wix", "godaddy", "shopify", "toasttab", "untappd", "eventbrite", "yelp",
+                "facebook", "meta", "wordpress", "weebly", "mailchimp", "spotapps", "popmenu", "bentobox"}
+
+
+def instagram_of(*soups):
+    """The brewery's own Instagram handle from the links on its site, or None.
+    Profile links only (no posts or reels); the most-linked handle wins, the first one on ties."""
+    counts = {}
+    for soup in soups:
+        for a in soup.find_all("a", href=True):
+            m = IG_LINK.match(a["href"].strip())
+            if not m:
+                continue
+            h = m.group(1).lower().rstrip(".")
+            if h in IG_NOT_A_PROFILE or h in IG_PLATFORMS or h.startswith("_u"):
+                continue
+            counts[h] = counts.get(h, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
 def parked(url, final, html):
     host = urllib.parse.urlparse(final or "").netloc.lower().removeprefix("www.")
     start = urllib.parse.urlparse(url).netloc.lower().removeprefix("www.")
@@ -244,17 +271,19 @@ def read_venue(v, client, logos=True, usage=None):
                 and (LINK.search(hint) or FIT_LINK.search(hint)) and not venue_links.SKIP.search(u)):
             seen.add(u)
             extra.append(u)
+    ig = instagram_of(soup)
     for u in extra[:5]:
         h, _, _ = fetch(u)
         if h:
             text += f"\n--- {u}\n" + keep_lines(BeautifulSoup(h, "html.parser"))
+            ig = ig or instagram_of(BeautifulSoup(h, "html.parser"))
     text = text[:16000]
 
     ans = extract(client, v, url, text, usage)
     hours = valid_hours(ans)
     fit = fit_of(ans)
-    row.update(hours=hours, fit=fit, menu=menu, taps=taps, email=email, email_source=email_src)
-    row["check"].update(final=final, hours=bool(hours), fit=sorted(fit), menu=bool(menu), taps=bool(taps),
+    row.update(hours=hours, fit=fit, menu=menu, taps=taps, email=email, email_source=email_src, instagram=ig)
+    row["check"].update(final=final, instagram=ig or "", hours=bool(hours), fit=sorted(fit), menu=bool(menu), taps=bool(taps),
                         email=bool(email), hours_evidence=ans.get("hours_evidence", "")[:300] if hours else "",
                         fit_evidence=ans.get("fit_evidence", "")[:400] if fit else "")
     if ans.get("closed_for_good"):
@@ -344,6 +373,23 @@ def rpc(name, body):
         return json.loads(r.read() or "null")
 
 
+def instagram_catchup(limit, workers=8):
+    """Venues checked before the backfill read Instagram links: load the home page again (no
+    Claude) and keep the handle. Returns (looked, found)."""
+    from bs4 import BeautifulSoup
+    batch = rpc("backfill_ig_batch", {"p_limit": limit}) or []
+
+    def one(v):
+        html, _, _ = fetch(normalize(v["url"]))
+        return {"id": v["id"], "instagram": instagram_of(BeautifulSoup(html, "html.parser")) if html else None}
+
+    with cf.ThreadPoolExecutor(max_workers=workers) as pool:
+        rows = list(pool.map(one, batch))
+    for i in range(0, len(rows), 100):
+        rpc("backfill_ig_save", {"p_rows": rows[i:i + 100]})
+    return len(rows), sum(bool(r["instagram"]) for r in rows)
+
+
 def summarize(rows, usage, errors, secs):
     s = {
         "checked": len(rows) + errors,
@@ -353,6 +399,7 @@ def summarize(rows, usage, errors, secs):
         "menu": sum(bool(r.get("menu")) for r in rows),
         "taps": sum(bool(r.get("taps")) for r in rows),
         "email": sum(bool(r.get("email")) for r in rows),
+        "instagram": sum(bool(r.get("instagram")) for r in rows),
         "logos": sum(r["check"].get("logo") == "uploaded" for r in rows),
         "flagged": sum(bool(r["flags"]) for r in rows),
         "errors": errors,
@@ -369,6 +416,8 @@ def main():
     ap.add_argument("--only", default="", help="comma-separated venue ids (still taken from the batch query)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--no-logos", action="store_true")
+    ap.add_argument("--ig-catchup", type=int, default=300,
+                    help="also re-read this many already-checked home pages for an Instagram link (0 = off)")
     ap.add_argument("--dry-run", action="store_true", help="read sites and print, write nothing")
     ap.add_argument("--out", default="", help="also write the rows to this JSON file")
     a = ap.parse_args()
@@ -412,8 +461,15 @@ def main():
     if not a.dry_run:
         for i in range(0, len(rows), 50):
             saved += rpc("backfill_save", {"p_rows": rows[i:i + 50]}) or 0
+    ig_note = ""
+    if a.ig_catchup and not a.dry_run and not only:
+        try:
+            looked, found = instagram_catchup(a.ig_catchup, a.workers)
+            ig_note = f" ig_catchup={found}/{looked}"
+        except Exception as e:   # the main batch is already saved; don't fail the night over this
+            ig_note = f" ig_catchup_error={str(e)[:80].replace(' ', '_')}"
     line, _ = summarize(rows, usage, errors, time.time() - t0)
-    print(line + (f" saved={saved}" if not a.dry_run else " dry_run"), flush=True)
+    print(line + (f" saved={saved}" if not a.dry_run else " dry_run") + ig_note, flush=True)
     return 0
 
 
