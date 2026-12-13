@@ -57,6 +57,17 @@ class Pieces(unittest.TestCase):
         self.assertIsNone(vb.valid_hours(answer(hours_found=False)))
         self.assertIsNone(vb.valid_hours(answer(mon=[{"open": "3pm", "close": "10pm"}], fri=[])))
 
+    def test_instagram_of(self):
+        page = BeautifulSoup("""
+            <a href="https://www.instagram.com/p/Cx12ab/">a post</a>
+            <a href="https://instagram.com/squarespace">built with</a>
+            <a href="https://www.instagram.com/SunnyPinesBrewing/">IG</a>
+            <a href="https://instagram.com/sunnypinesbrewing?igsh=abc">footer</a>
+            <a href="https://www.instagram.com/oldfriendsbar/">friends</a>""", "html.parser")
+        self.assertEqual(vb.instagram_of(page), "sunnypinesbrewing")
+        self.assertIsNone(vb.instagram_of(BeautifulSoup('<a href="https://instagram.com/reel/x/">r</a>', "html.parser")))
+        self.assertIsNone(vb.instagram_of(BeautifulSoup(HOME, "html.parser")))
+
     def test_normalize(self):
         self.assertEqual(vb.normalize(" sunnypines.beer "), "https://sunnypines.beer")
         self.assertEqual(vb.normalize("http://a.com"), "http://a.com")
@@ -77,8 +88,11 @@ class Visit(unittest.TestCase):
         return row, usage
 
     def test_full_visit(self):
-        row, usage = self.run_visit({"sunnypines.beer": HOME, "/visit": "<p>Sun 12pm-8pm</p>"},
+        row, usage = self.run_visit({"sunnypines.beer": HOME, "/visit": '<p>Sun 12pm-8pm</p>'
+                                     '<a href="https://instagram.com/sunnypines.beer/">IG</a>'},
                                     answer(dogs="patio_only"))
+        self.assertEqual(row["instagram"], "sunnypines.beer")
+        self.assertEqual(row["check"]["instagram"], "sunnypines.beer")
         self.assertTrue(row["reachable"])
         self.assertEqual(row["hours"]["mon"], [["15:00", "22:00"]])
         self.assertEqual(row["fit"], {"dogs": {"value": "patio_only", "source": "website"}})
@@ -132,6 +146,23 @@ class Visit(unittest.TestCase):
             row, _ = self.run_visit({"sunnypines.beer": dead}, answer())
         self.assertTrue(row["reachable"])
         self.assertEqual(row["flags"], [])
+
+class Catchup(unittest.TestCase):
+    def test_instagram_catchup(self):
+        calls = []
+
+        def fake_rpc(name, body):
+            calls.append((name, body))
+            return [{"id": "ov-1", "url": "https://a.beer/"}, {"id": "ov-2", "url": "https://b.beer/"}] \
+                if name == "backfill_ig_batch" else 2
+        pages = {"https://a.beer/": '<a href="https://www.instagram.com/abeer/">IG</a>', "https://b.beer/": "<p>no links</p>"}
+        with mock.patch.object(vb, "rpc", fake_rpc), \
+                mock.patch.object(vb, "fetch", lambda u, limit=0: (pages[u], u, None)):
+            self.assertEqual(vb.instagram_catchup(10, workers=2), (2, 1))
+        self.assertEqual(calls[0], ("backfill_ig_batch", {"p_limit": 10}))
+        self.assertEqual(sorted(calls[1][1]["p_rows"], key=lambda r: r["id"]),
+                         [{"id": "ov-1", "instagram": "abeer"}, {"id": "ov-2", "instagram": None}])
+
 
 if __name__ == "__main__":
     unittest.main()
