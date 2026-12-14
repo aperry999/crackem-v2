@@ -1,4 +1,4 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { AppState, useColorScheme } from 'react-native';
@@ -6,11 +6,16 @@ import { AppState, useColorScheme } from 'react-native';
 import { SplashOverlay } from '@/components/splash-overlay';
 import { refreshRegions } from '@/lib/arrivals';
 import '@/lib/reminders';
+import { startUsageTracking, trackScreen } from '@/lib/usage';
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
+  const segments = useSegments();
+  const screen = segments.filter((x) => !x.startsWith('(')).join('/') || 'index';
+  useEffect(() => startUsageTracking(), []);
+  useEffect(() => { trackScreen(screen); }, [screen]);
   useEffect(() => {
     SplashScreen.hideAsync();
     const t = setTimeout(() => refreshRegions().catch(() => {}), 3000);
