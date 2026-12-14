@@ -27,7 +27,7 @@ export type DcState = {
   status: 'scheduled' | 'lobby' | 'live' | 'paused' | 'finished' | 'cancelled';
   phase: 'lobby' | 'write' | 'vote' | 'reveal' | 'break' | 'final';
   round: number; q: number; ends_at: string | null; paused_remaining_ms: number | null; server_now: string;
-  room_code: string | null; players: number; joined: boolean; staff: boolean; tv_url: string;
+  room_code: string | null; players: number; joined: boolean; left?: boolean; staff: boolean; tv_url: string;
   checkin: { id: number; status: 'pending' | 'confirmed'; ready_at: string } | null;
   me: null | {
     score: number; place: number | null; eligible: boolean | null; name: string; prompt_id: number | null;
@@ -183,7 +183,7 @@ export async function dcAdminNight(id: number) {
   return unwrap(await supabase.rpc('dc_admin_night', { p_night: id })) as {
     night: { id: number; status: string; phase: string; round_no: number; q_no: number; room_code: string; problem: string | null; starts_at: string };
     venue: string; tv_url: string;
-    players: { name: string; photo: string | null; photo_hidden: boolean; score: number; fooled: number; method: string; staff: boolean; eligible: boolean | null; place: number | null; opted_in: boolean; checked_in: boolean }[];
+    players: { name: string; photo: string | null; photo_hidden: boolean; left?: boolean; score: number; fooled: number; method: string; staff: boolean; eligible: boolean | null; place: number | null; opted_in: boolean; checked_in: boolean }[];
     question: { text: string; truth: string; round: number; q: number } | null;
     fakes: { id: string; text: string; kind: string; by: string | null; hidden: boolean; merged: boolean }[];
     bill: { player_count: number; amount_cents: number; no_charge: boolean } | null;

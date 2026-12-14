@@ -32,17 +32,39 @@ export async function takeSelfie(): Promise<{ uri: string } | { denied: true } |
   return { uri: out.uri };
 }
 
-/** Upload after joining (the storage rules only let players of an open night write their own file). */
-export async function uploadSelfie(night: number, uri: string): Promise<boolean> {
+/** Upload after joining (the storage rules only let players of an open night write their own file),
+ * then record it. Says which step failed; recording is retried once. */
+export async function uploadSelfie(night: number, uri: string): Promise<{ ok: true } | { ok: false; step: 'upload' | 'save' }> {
   const { data: { session } } = await supabase.auth.getSession();
   const uid = session?.user.id;
-  if (!uid) return false;
-  const body = await (await fetch(uri)).arrayBuffer();
-  const { error } = await supabase.storage.from('dc-photos')
-    .upload(`${night}/${uid}.jpg`, body, { contentType: 'image/jpeg', upsert: true });
-  if (error) return false;
-  const { data, error: e2 } = await supabase.rpc('dc_set_photo', { p_night: night, p_on: true });
-  return !e2 && !!(data as { ok: boolean } | null)?.ok;
+  if (!uid) return { ok: false, step: 'upload' };
+  try {
+    const body = await (await fetch(uri)).arrayBuffer();
+    const { error } = await supabase.storage.from('dc-photos')
+      .upload(`${night}/${uid}.jpg`, body, { contentType: 'image/jpeg', upsert: true });
+    if (error) return { ok: false, step: 'upload' };
+  } catch { return { ok: false, step: 'upload' }; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { data, error } = await supabase.rpc('dc_set_photo', { p_night: night, p_on: true });
+    if (!error && (data as { ok: boolean } | null)?.ok) return { ok: true };
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+  }
+  return { ok: false, step: 'save' };
+}
+
+export const SELFIE_ERROR = {
+  upload: 'Couldn’t upload the photo. You’re still in the game.',
+  save: 'The photo uploaded but couldn’t be added to the game. You’re still in.',
+};
+
+/** Leave a night. Deletes the player's photo file first (only allowed while still in), then leaves. */
+export async function dcLeave(night: number) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const uid = session?.user.id;
+  if (uid) await supabase.storage.from('dc-photos').remove([`${night}/${uid}.jpg`]).catch(() => {});
+  const { data, error } = await supabase.rpc('dc_leave', { p_night: night });
+  if (error) throw new Error(error.message);
+  return data as { ok: boolean; reason?: string };
 }
 
 export async function removeSelfie(night: number) {

@@ -1,4 +1,5 @@
-// Don't Crack selfies: delete each finished night's photos through the Storage API.
+// Don't Crack selfies: delete each finished night's photos through the Storage API, and any photo
+// no player points to any more (they left the night or removed it).
 // Called hourly by pg_cron (dc_photo_cleanup_tick). No sign-in needed: it only ever deletes files
 // the database says are due (dc_photo_nights_due), so calling it early or often does no harm.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -33,6 +34,13 @@ Deno.serve(async () => {
       failed.push({ night, error: e instanceof Error ? e.message : String(e) });
     }
   }
+  let orphans = 0;
+  const { data: names, error: e4 } = await admin.rpc('dc_photo_orphans');
+  if (e4) failed.push({ night: 0, error: e4.message });
+  else if (names?.length) {
+    const { error: e5 } = await admin.storage.from('dc-photos').remove(names as string[]);
+    if (e5) failed.push({ night: 0, error: e5.message }); else orphans = names.length;
+  }
   if (failed.length) console.error('dc-photo-cleanup failed', failed);
-  return Response.json({ ok: failed.length === 0, purged: done, failed });
+  return Response.json({ ok: failed.length === 0, purged: done, orphans, failed });
 });

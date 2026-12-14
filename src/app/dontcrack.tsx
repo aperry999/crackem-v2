@@ -3,7 +3,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Image } from 'expo-image';
-import { ActivityIndicator, Pressable, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, TextInput, View } from 'react-native';
 
 import { DcAvatar, DcFaces } from '@/components/dc-avatar';
 import { ThemedText } from '@/components/themed-text';
@@ -12,7 +12,7 @@ import {
   DC_REASON, dcJoin, dcSetPrompt, dcSubmitFake, dcVote, useNight,
   type DcBoardRow, type DcPrompt, type DcRevealItem, type DcState,
 } from '@/lib/dontcrack';
-import { canTakeSelfie, takeSelfie, uploadSelfie, usePhotoUrls } from '@/lib/dcphotos';
+import { canTakeSelfie, dcLeave, SELFIE_ERROR, takeSelfie, uploadSelfie, usePhotoUrls } from '@/lib/dcphotos';
 import { feedback } from '@/lib/feedback';
 import { confirmCheckIn } from '@/lib/api';
 import { currentFix } from '@/lib/use-location';
@@ -62,6 +62,7 @@ export default function DontCrack() {
         : st.phase === 'reveal' ? <Reveal key={st.question?.id} st={st} photo={photo} />
         : st.phase === 'break' ? <Break st={st} reload={reload} />
         : null}
+      {st.joined && !['finished', 'cancelled'].includes(st.status) && <LeaveButton st={st} />}
       {st.staff && <Button kind="quiet" label="Staff controls ›" onPress={() => router.push({ pathname: '/dc-admin', params: { night: String(st.night_id) } })} />}
     </Screen>
   );
@@ -85,6 +86,26 @@ function useConfirmCheckin(st: DcState | null, reload: () => void) {
     const again = setInterval(attempt, 60000);
     return () => { gone = true; clearTimeout(first); clearInterval(again); };
   }, [c?.id, c?.status, c?.ready_at, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+function LeaveButton({ st }: { st: DcState }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button kind="quiet" label={busy ? 'Leaving…' : 'Leave game'} disabled={busy} onPress={() =>
+      Alert.alert('Leave this game?', 'Your score will be kept but you can’t win.', [
+        { text: 'Stay', style: 'cancel' },
+        { text: 'Leave', style: 'destructive', onPress: async () => {
+          setBusy(true);
+          try {
+            await dcLeave(st.night_id);
+            router.replace({ pathname: '/venue/[id]', params: { id: st.venue_id } });
+          } catch (e) {
+            setBusy(false);
+            Alert.alert('Couldn’t leave', e instanceof Error ? e.message : String(e));
+          }
+        } },
+      ])} />
+  );
 }
 
 type PhotoFn = (k: string | null | undefined) => string | null;
@@ -125,7 +146,10 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
       const r = await dcJoin(st.night_id, at, withCode ? code.trim().toUpperCase() : null);
       if (r.ok) {
         feedback('tap');
-        if (selfie && !skipped) await uploadSelfie(st.night_id, selfie).catch(() => false);
+        if (selfie && !skipped) {
+          const u = await uploadSelfie(st.night_id, selfie).catch(() => ({ ok: false as const, step: 'upload' as const }));
+          if (!u.ok) Alert.alert('Photo not added', SELFIE_ERROR[u.step]);
+        }
         onJoined();
         return;
       }
@@ -165,7 +189,7 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
           {camMsg && <ThemedText type="small" themeColor="brand">{camMsg}</ThemedText>}
         </Card>
       )}
-      {open && !needCode && <Button label={busy ? 'Checking your location…' : 'Join the game'} disabled={busy} onPress={() => go(false)} />}
+      {open && !needCode && <Button label={busy ? 'Checking your location…' : st.left ? 'Rejoin the game' : 'Join the game'} disabled={busy} onPress={() => go(false)} />}
       {open && needCode && (
         <View style={{ gap: 8 }}>
           <ThemedText type="smallBold" nativeID="lbl-code">Room code (on the TV)</ThemedText>
@@ -270,8 +294,8 @@ function LobbySelfie({ st, reload }: { st: DcState; reload: () => void }) {
         const r = await takeSelfie().catch(() => null);
         if (r && 'denied' in r) { setMsg('Camera access is off for Crackem. You can turn it on in Settings.'); return; }
         if (!r) return;
-        const ok = await uploadSelfie(st.night_id, r.uri).catch(() => false);
-        if (ok) reload(); else setMsg('Couldn’t upload the photo. You’re still in the game.');
+        const u = await uploadSelfie(st.night_id, r.uri).catch(() => ({ ok: false as const, step: 'upload' as const }));
+        if (u.ok) reload(); else setMsg(SELFIE_ERROR[u.step]);
       }} />
       {msg && <ThemedText type="small" themeColor="brand">{msg}</ThemedText>}
     </Card>
