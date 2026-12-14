@@ -759,6 +759,102 @@ check("files still there 22 hours after finish: one alert, not one per hour",
       night(nid)["photos_alerted_at"] is not None)
 db.q("delete from storage.objects where bucket_id='dc-photos' and name like %s", (f"{nid}/%",))
 
+
+# Leaving a night ---------------------------------------------------------------------------------
+def storage_delete(nid, u):
+    """Delete the user's own file through the storage RLS policies (as the app does via the Storage API)."""
+    cur = db.c.cursor()
+    cur.execute("select set_config('test.uid', %s, false)", (u,))
+    cur.execute("set role authenticated; delete from storage.objects where bucket_id='dc-photos' and name=%s; reset role", (f"{nid}/{u}.jpg",))
+    return cur.rowcount
+
+
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+lu = make_users(6, "lv")
+join(nid, lu[:5], lat, lon)
+for u in lu[:5]:
+    confirm_checkin(u, vid)
+for u in (lu[3], lu[4]):
+    assert upload(nid, u)
+    assert db.v("select dc_set_photo(%s)", (nid,), uid=u)["ok"]
+code = night(nid)["room_code"]
+check("leave: TV shows 5 players before anyone leaves", db.v("select dc_tv(%s)", (code,))["players"] == 5)
+storage_delete(nid, lu[3])
+r = db.v("select dc_leave(%s)", (nid,), uid=lu[3])
+tv = db.v("select dc_tv(%s)", (code,))
+check("leave in the lobby: row deleted, TV count drops, not on the photo wall",
+      r["ok"] and db.v("select count(*) from dc_players where night_id=%s and user_id=%s", (nid, lu[3])) == 0
+      and tv["players"] == 4 and all(p_["name"] != "LV3 S." for p_ in tv["people"]), str(r))
+check("leave in the lobby: the player's own photo file is deleted",
+      db.v("select count(*) from storage.objects where name=%s", (f"{nid}/{lu[3]}.jpg",)) == 0)
+# lu[4] leaves without the app deleting the file (say the phone lost signal): the cleanup finds it.
+db.v("select dc_leave(%s)", (nid,), uid=lu[4])
+db.q("update storage.objects set created_at = now() - interval '11 minutes' where name=%s", (f"{nid}/{lu[4]}.jpg",))
+check("a photo left behind by a leaver is picked up by the hourly cleanup",
+      f"{nid}/{lu[4]}.jpg" in db.v("select dc_photo_orphans()"))
+db.q("delete from storage.objects where name=%s", (f"{nid}/{lu[4]}.jpg",))
+st = state(nid, lu[3])
+check("after leaving, the game screen offers Join again", st["joined"] is False and st["me"] is None)
+r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=lu[3])
+check("rejoin from the lobby works", r["ok"] and state(nid, lu[3])["joined"] is True, str(r))
+join(nid, [lu[5]], lat, lon); confirm_checkin(lu[5], vid)
+# Start: lu[0..3], lu[5] playing. lu[1] leaves mid-round 1 and comes back in round 2; lu[2] leaves for good.
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+marks = {}
+
+
+def leave_phase(n):
+    nq = n["current_nq_id"]
+    if n["round_no"] == 1 and n["q_no"] == 3 and n["phase"] == "write" and "l1" not in marks:
+        marks["l1_score"] = db.v("select score from dc_players where night_id=%s and user_id=%s", (nid, lu[1]))
+        r = db.v("select dc_leave(%s)", (nid,), uid=lu[1])
+        st1 = state(nid, lu[1])
+        board = [x["name"] for x in state(nid, lu[0])["leaderboard"] or []] if state(nid, lu[0]).get("leaderboard") else None
+        marks["l1"] = (r["ok"] and r["kept_score"] and st1["joined"] is False and st1["left"] is True,
+                       lu[1] not in [x[0] for x in db.q("select u::text from dc_active(%s) u", (nq,))])
+        r2 = db.v("select dc_submit_fake(%s,'sneaky')", (nq,), uid=lu[1])
+        marks["l1_blocked"] = r2["ok"] is False
+    if n["round_no"] == 1 and n["phase"] == "vote" and n["q_no"] == 4 and "l2" not in marks:
+        had = db.v("select count(*) from dc_vote_sets where nq_id=%s and user_id=%s", (nq, lu[2]))
+        db.v("select dc_leave(%s)", (nid,), uid=lu[2])
+        marks["l2"] = had == 1 and db.v("select count(*) from dc_vote_sets where nq_id=%s and user_id=%s", (nq, lu[2])) == 0
+        marks["l2_score"] = db.v("select score from dc_players where night_id=%s and user_id=%s", (nid, lu[2]))
+    if n["phase"] == "break" and n["round_no"] == 1:
+        names = [x["name"] for x in state(nid, lu[0])["leaderboard"]]
+        marks["board"] = "LV1 S." not in names and "LV2 S." not in names
+        marks["tvcount"] = db.v("select dc_tv(%s)", (code,))["players"]
+    if n["round_no"] == 2 and n["q_no"] == 1 and n["phase"] == "write" and "rejoin" not in marks:
+        db.now += timedelta(seconds=1)   # comes back 1 s into the question
+        r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=lu[1])
+        marks["rejoin"] = r
+        marks["rejoin_sits_out"] = lu[1] not in [x[0] for x in db.q("select u::text from dc_active(%s) u", (nq,))]
+    if n["round_no"] == 2 and n["q_no"] == 2 and n["phase"] == "write" and "back_in" not in marks:
+        marks["back_in"] = lu[1] in [x[0] for x in db.q("select u::text from dc_active(%s) u", (nq,))]
+        marks["score_kept"] = db.v("select score from dc_players where night_id=%s and user_id=%s", (nid, lu[1])) >= marks["l1_score"]
+
+
+n = run_night(nid, [lu[0], lu[1], lu[2], lu[3], lu[5]], write_skip=0, on_phase=leave_phase)
+check("leave mid-game: off the game, out of the current question, can't write", marks.get("l1") == (True, True) and marks.get("l1_blocked"), str(marks))
+check("leave during a vote: their unused vote screen is dropped", marks.get("l2") is True, str(marks))
+check("players who left are off the leaderboard and the TV count", marks.get("board") is True and marks.get("tvcount") == 3, str(marks))
+check("a player who left can rejoin while the night runs", (marks.get("rejoin") or {}).get("ok") is True, str(marks.get("rejoin")))
+check("  ...sits out the question in progress, plays from the next, score kept",
+      marks.get("rejoin_sits_out") is True and marks.get("back_in") is True and marks.get("score_kept") is True, str(marks))
+pl = {r[0]: r[1:] for r in db.q("select user_id::text, place, eligible, score, left_at is not null from dc_players where night_id=%s", (nid,))}
+check("night with leavers finished", n["status"] == "finished", n["status"])
+check("a player who left keeps their score and fakes but takes no place",
+      pl[lu[2]][0] is None and pl[lu[2]][1] is False and pl[lu[2]][2] == marks.get("l2_score") and pl[lu[2]][3] is True
+      and db.v("select count(*) from dc_fakes f join dc_night_questions q on q.id=f.nq_id where q.night_id=%s and f.user_id=%s", (nid, lu[2])) > 0,
+      str(pl[lu[2]]))
+check("the player who came back is placed normally", pl[lu[1]][0] is not None and pl[lu[1]][3] is False, str(pl[lu[1]]))
+places = sorted(v[0] for v in pl.values() if v[0])
+check("places stay 1..n without the leaver", places == list(range(1, len(places) + 1)) and len(places) == 4, str(places))
+check("the final board leaves out the leaver", all(x["name"] != "LV2 S." for x in state(nid, lu[0])["leaderboard"]))
+r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=lu[2])
+check("no rejoining once the night is over", r["ok"] is False and r["reason"] == "over", str(r))
+
 db.q("update app_config set value='45' where key='dc_write_secs'")
 db.q("update app_config set value='1000' where key='dc_pts_truth'")
 

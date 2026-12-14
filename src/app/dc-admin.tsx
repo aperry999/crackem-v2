@@ -226,7 +226,7 @@ function NightControl({ id, onBack }: { id: number; onBack: () => void }) {
       <Heading>Players ({d.players.length})</Heading>
       {d.players.map((p, i) => (
         <ThemedText key={i} type="small">
-          {p.place ? `#${p.place} ` : ''}{p.name} · {p.score.toLocaleString()}{p.staff ? ' · staff' : ''}{p.opted_in ? ' · round 3 prompt' : ''}
+          {p.place ? `#${p.place} ` : ''}{p.name} · {p.score.toLocaleString()}{p.staff ? ' · staff' : ''}{p.left ? ' · left' : ''}{p.opted_in ? ' · round 3 prompt' : ''}
           {' · '}{p.method === 'room_code' ? 'code' : 'location'}{p.checked_in ? ' · checked in' : ' · not checked in'}
         </ThemedText>
       ))}
