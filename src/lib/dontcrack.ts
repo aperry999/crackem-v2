@@ -16,7 +16,10 @@ function unwrap<T>({ data, error }: { data: T | null; error: { message: string }
 }
 
 export type DcOption = { id: string; text: string };
-export type DcRevealItem = { id: string; text: string; kind: 'player' | 'house' | 'truth'; authors: string[]; fooled: string[] };
+export type DcRevealItem = {
+  id: string; text: string; kind: 'player' | 'house' | 'truth'; authors: string[]; fooled: string[];
+  author_photos?: (string | null)[]; fooled_photos?: (string | null)[];
+};
 export type DcBoardRow = { rank: number; name: string; score: number; place: number | null; me: boolean };
 export type DcPrompt = { id: number; text: string };
 export type DcState = {
@@ -28,9 +31,9 @@ export type DcState = {
   checkin: { id: number; status: 'pending' | 'confirmed'; ready_at: string } | null;
   me: null | {
     score: number; place: number | null; eligible: boolean | null; name: string; prompt_id: number | null;
-    prompt_answer: string | null; active: boolean; subject: boolean;
+    prompt_answer: string | null; active: boolean; subject: boolean; photo?: string | null; photo_set?: boolean;
   };
-  question?: { id: number; text: string; multiplier: number; about: string | null };
+  question?: { id: number; text: string; multiplier: number; about: string | null; about_photo?: string | null };
   my_fake?: string | null; done?: number; of?: number;
   options?: DcOption[]; my_vote?: string | null;
   reveal?: DcRevealItem[]; my_points?: number | null;
@@ -180,7 +183,7 @@ export async function dcAdminNight(id: number) {
   return unwrap(await supabase.rpc('dc_admin_night', { p_night: id })) as {
     night: { id: number; status: string; phase: string; round_no: number; q_no: number; room_code: string; problem: string | null; starts_at: string };
     venue: string; tv_url: string;
-    players: { name: string; score: number; fooled: number; method: string; staff: boolean; eligible: boolean | null; place: number | null; opted_in: boolean; checked_in: boolean }[];
+    players: { name: string; photo: string | null; photo_hidden: boolean; score: number; fooled: number; method: string; staff: boolean; eligible: boolean | null; place: number | null; opted_in: boolean; checked_in: boolean }[];
     question: { text: string; truth: string; round: number; q: number } | null;
     fakes: { id: string; text: string; kind: string; by: string | null; hidden: boolean; merged: boolean }[];
     bill: { player_count: number; amount_cents: number; no_charge: boolean } | null;

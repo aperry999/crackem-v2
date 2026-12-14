@@ -2,14 +2,17 @@
 // Everything renders from dc_state, so killing and reopening the app lands on the right screen.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { Image } from 'expo-image';
 import { ActivityIndicator, Pressable, TextInput, View } from 'react-native';
 
+import { DcAvatar, DcFaces } from '@/components/dc-avatar';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import {
   DC_REASON, dcJoin, dcSetPrompt, dcSubmitFake, dcVote, useNight,
   type DcBoardRow, type DcPrompt, type DcRevealItem, type DcState,
 } from '@/lib/dontcrack';
+import { canTakeSelfie, takeSelfie, uploadSelfie, usePhotoUrls } from '@/lib/dcphotos';
 import { feedback } from '@/lib/feedback';
 import { confirmCheckIn } from '@/lib/api';
 import { currentFix } from '@/lib/use-location';
@@ -28,6 +31,10 @@ export default function DontCrack() {
   const id = Number(night) || null;
   const { st, left, reload } = useNight(id);
   useConfirmCheckin(st ?? null, reload);
+  const photo = usePhotoUrls(st?.joined ? id : null, [
+    st?.me?.photo, st?.question?.about_photo,
+    ...(st?.reveal ?? []).flatMap((r) => [...(r.author_photos ?? []), ...(r.fooled_photos ?? [])]),
+  ]);
 
   if (st === undefined) return <Screen tabs={false}><ActivityIndicator style={{ marginTop: 80 }} /></Screen>;
   if (st === null) {
@@ -48,11 +55,11 @@ export default function DontCrack() {
       {!st.joined ? <Join st={st} onJoined={reload} />
         : st.status === 'cancelled' ? <ThemedText>This game night was cancelled.</ThemedText>
         : st.status === 'finished' ? <Final st={st} />
-        : st.status === 'paused' ? <Paused st={st} />
+        : st.status === 'paused' ? <Paused st={st} photo={photo} />
         : st.phase === 'lobby' || st.status === 'lobby' || st.status === 'scheduled' ? <Lobby st={st} left={left} reload={reload} />
-        : st.phase === 'write' ? <Write key={st.question?.id} st={st} reload={reload} />
-        : st.phase === 'vote' ? <Vote key={st.question?.id} st={st} reload={reload} />
-        : st.phase === 'reveal' ? <Reveal key={st.question?.id} st={st} />
+        : st.phase === 'write' ? <Write key={st.question?.id} st={st} reload={reload} photo={photo} />
+        : st.phase === 'vote' ? <Vote key={st.question?.id} st={st} reload={reload} photo={photo} />
+        : st.phase === 'reveal' ? <Reveal key={st.question?.id} st={st} photo={photo} />
         : st.phase === 'break' ? <Break st={st} reload={reload} />
         : null}
       {st.staff && <Button kind="quiet" label="Staff controls ›" onPress={() => router.push({ pathname: '/dc-admin', params: { night: String(st.night_id) } })} />}
@@ -80,6 +87,8 @@ function useConfirmCheckin(st: DcState | null, reload: () => void) {
   }, [c?.id, c?.status, c?.ready_at, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+type PhotoFn = (k: string | null | undefined) => string | null;
+
 function Header({ st, left }: { st: DcState; left: number }) {
   const theme = useTheme();
   const live = st.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(st.phase);
@@ -101,6 +110,10 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [needCode, setNeedCode] = useState(false);
   const [code, setCode] = useState('');
+  // Optional selfie, taken before joining and uploaded right after. Skip hides it; play never waits on it.
+  const [selfie, setSelfie] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState(false);
+  const [camMsg, setCamMsg] = useState<string | null>(null);
   const open = ['lobby', 'live', 'paused'].includes(st.status);
   const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, fontSize: 22, letterSpacing: 4, color: theme.text, backgroundColor: theme.backgroundElement };
 
@@ -110,7 +123,12 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
       // Send the location with a room code too: a phone at the brewery still starts its check-in.
       const at = await currentFix().catch(() => null);
       const r = await dcJoin(st.night_id, at, withCode ? code.trim().toUpperCase() : null);
-      if (r.ok) { feedback('tap'); onJoined(); return; }
+      if (r.ok) {
+        feedback('tap');
+        if (selfie && !skipped) await uploadSelfie(st.night_id, selfie).catch(() => false);
+        onJoined();
+        return;
+      }
       if (r.reason === 'too_far') setNeedCode(true);
       setMsg(r.reason === 'not_open' && r.opens_at
         ? `The lobby opens at ${new Date(r.opens_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.`
@@ -125,6 +143,28 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
         {new Date(st.starts_at).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' })} · Free to play · {st.players} joined
       </ThemedText>
       <HowTo />
+      {open && canTakeSelfie && !skipped && (
+        <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+          <ThemedText style={{ fontWeight: 800 }}>Add a selfie (optional)</ThemedText>
+          <ThemedText type="small">Your photo will be shown on the TV in this room tonight.</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">It’s deleted within 24 hours of the game ending. Skip it and you’ll show as your initials.</ThemedText>
+          {selfie && <Image source={{ uri: selfie }} accessibilityLabel="Your selfie" style={{ width: 120, height: 120, borderRadius: 60, alignSelf: 'center' }} />}
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Button label={selfie ? 'Retake' : 'Take a selfie'} disabled={busy} onPress={async () => {
+                setCamMsg(null);
+                const r = await takeSelfie().catch(() => null);
+                if (r && 'uri' in r) setSelfie(r.uri);
+                else if (r && 'denied' in r) setCamMsg('Camera access is off for Crackem. You can turn it on in Settings, or skip the photo.');
+              }} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button kind="quiet" label={selfie ? 'No photo' : 'Skip'} onPress={() => { setSelfie(null); setSkipped(true); }} />
+            </View>
+          </View>
+          {camMsg && <ThemedText type="small" themeColor="brand">{camMsg}</ThemedText>}
+        </Card>
+      )}
       {open && !needCode && <Button label={busy ? 'Checking your location…' : 'Join the game'} disabled={busy} onPress={() => go(false)} />}
       {open && needCode && (
         <View style={{ gap: 8 }}>
@@ -211,24 +251,51 @@ function Lobby({ st, left, reload }: { st: DcState; left: number; reload: () => 
         </ThemedText>
       </Card>
       {st.promo ? <ThemedText>{st.promo}</ThemedText> : null}
+      {canTakeSelfie && st.me && !st.me.photo_set && <LobbySelfie st={st} reload={reload} />}
       <HowTo />
       <PromptPicker st={st} reload={reload} />
     </View>
   );
 }
 
-function QuestionCard({ st }: { st: DcState }) {
-  if (!st.question) return null;
+/** Joined without a photo: one more chance in the lobby. Easy to ignore. */
+function LobbySelfie({ st, reload }: { st: DcState; reload: () => void }) {
+  const [msg, setMsg] = useState<string | null>(null);
   return (
     <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-      {st.question.about && <ThemedText type="smallBold" themeColor="amberInk">ABOUT {st.question.about.toUpperCase()}</ThemedText>}
+      <ThemedText style={{ fontWeight: 700 }}>Want your face on the TV? (optional)</ThemedText>
+      <ThemedText type="small">Your photo will be shown on the TV in this room tonight.</ThemedText>
+      <Button kind="quiet" label="Take a selfie" onPress={async () => {
+        setMsg(null);
+        const r = await takeSelfie().catch(() => null);
+        if (r && 'denied' in r) { setMsg('Camera access is off for Crackem. You can turn it on in Settings.'); return; }
+        if (!r) return;
+        const ok = await uploadSelfie(st.night_id, r.uri).catch(() => false);
+        if (ok) reload(); else setMsg('Couldn’t upload the photo. You’re still in the game.');
+      }} />
+      {msg && <ThemedText type="small" themeColor="brand">{msg}</ThemedText>}
+    </Card>
+  );
+}
+
+function QuestionCard({ st, photo }: { st: DcState; photo?: PhotoFn }) {
+  if (!st.question) return null;
+  const about = st.question.about;
+  return (
+    <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+      {about && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <DcAvatar name={about} url={photo ? photo(st.question.about_photo) : null} size={48} />
+          <ThemedText type="smallBold" themeColor="amberInk">ABOUT {about.toUpperCase()}</ThemedText>
+        </View>
+      )}
       <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800 }}>{st.question.text}</ThemedText>
       {st.question.multiplier > 1 && <ThemedText type="small" themeColor="textSecondary">Points x{st.question.multiplier}</ThemedText>}
     </Card>
   );
 }
 
-function Write({ st, reload }: { st: DcState; reload: () => void }) {
+function Write({ st, reload, photo }: { st: DcState; reload: () => void; photo: PhotoFn }) {
   const theme = useTheme();
   // Keyed by question: a new question starts empty, reopening the app shows the saved fake.
   const [text, setText] = useState(st.my_fake ?? '');
@@ -236,10 +303,10 @@ function Write({ st, reload }: { st: DcState; reload: () => void }) {
   const [busy, setBusy] = useState(false);
   const qid = st.question?.id;
   if (st.me?.subject) {
-    return <View style={{ gap: 12 }}><QuestionCard st={st} /><ThemedText style={{ fontWeight: 700 }}>This one’s about you. Sit back and see who can tell.</ThemedText></View>;
+    return <View style={{ gap: 12 }}><QuestionCard st={st} photo={photo} /><ThemedText style={{ fontWeight: 700 }}>This one’s about you. Sit back and see who can tell.</ThemedText></View>;
   }
   if (!st.me?.active) {
-    return <View style={{ gap: 12 }}><QuestionCard st={st} /><ThemedText>You’re in. You’ll play from the next question.</ThemedText></View>;
+    return <View style={{ gap: 12 }}><QuestionCard st={st} photo={photo} /><ThemedText>You’re in. You’ll play from the next question.</ThemedText></View>;
   }
   const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, fontSize: 19, color: theme.text, backgroundColor: theme.backgroundElement };
   async function send() {
@@ -253,7 +320,7 @@ function Write({ st, reload }: { st: DcState; reload: () => void }) {
   }
   return (
     <View style={{ gap: 12 }}>
-      <QuestionCard st={st} />
+      <QuestionCard st={st} photo={photo} />
       <ThemedText type="smallBold" nativeID="lbl-fake">Write a fake answer that sounds true</ThemedText>
       <TextInput accessibilityLabelledBy="lbl-fake" style={input} value={text} onChangeText={(t) => { setText(t); setMsg(null); }}
         maxLength={60} autoCorrect={false} returnKeyType="send" onSubmitEditing={send} placeholder="Your fake answer"
@@ -265,15 +332,15 @@ function Write({ st, reload }: { st: DcState; reload: () => void }) {
   );
 }
 
-function Vote({ st, reload }: { st: DcState; reload: () => void }) {
+function Vote({ st, reload, photo }: { st: DcState; reload: () => void; photo: PhotoFn }) {
   const theme = useTheme();
   const [picked, setMine] = useState<string | null>(null);   // keyed by question
   const mine = picked ?? st.my_vote ?? null;
-  if (st.me?.subject) return <View style={{ gap: 12 }}><QuestionCard st={st} /><ThemedText style={{ fontWeight: 700 }}>Everyone’s guessing your answer now.</ThemedText></View>;
-  if (!st.options?.length) return <View style={{ gap: 12 }}><QuestionCard st={st} /><ThemedText>You’ll play from the next question.</ThemedText></View>;
+  if (st.me?.subject) return <View style={{ gap: 12 }}><QuestionCard st={st} photo={photo} /><ThemedText style={{ fontWeight: 700 }}>Everyone’s guessing your answer now.</ThemedText></View>;
+  if (!st.options?.length) return <View style={{ gap: 12 }}><QuestionCard st={st} photo={photo} /><ThemedText>You’ll play from the next question.</ThemedText></View>;
   return (
     <View style={{ gap: 10 }}>
-      <QuestionCard st={st} />
+      <QuestionCard st={st} photo={photo} />
       <ThemedText type="smallBold">Which one is the truth?</ThemedText>
       {st.options.map((o) => {
         const on = mine === o.id;
@@ -296,7 +363,7 @@ function Vote({ st, reload }: { st: DcState; reload: () => void }) {
 }
 
 /** Fakes one by one with who wrote them and who fell for them, then the truth. */
-function Reveal({ st }: { st: DcState }) {
+function Reveal({ st, photo }: { st: DcState; photo: PhotoFn }) {
   const theme = useTheme();
   const items = st.reveal ?? [];
   const [shown, setShown] = useState(1);   // keyed by question
@@ -306,7 +373,7 @@ function Reveal({ st }: { st: DcState }) {
   }, [items.length]);
   return (
     <View style={{ gap: 10 }}>
-      <QuestionCard st={st} />
+      <QuestionCard st={st} photo={photo} />
       {items.slice(0, shown).map((it: DcRevealItem) => {
         const truth = it.kind === 'truth';
         const mineVote = st.my_vote === it.id;
@@ -316,7 +383,9 @@ function Reveal({ st }: { st: DcState }) {
             <ThemedText type="smallBold" themeColor={truth ? 'hop' : 'textSecondary'}>
               {truth ? 'THE TRUTH' : it.kind === 'house' ? 'HOUSE LIE' : `LIE BY ${it.authors.join(' & ').toUpperCase()}`}
             </ThemedText>
+            {it.kind === 'player' && <DcFaces names={it.authors} keys={it.author_photos} photo={photo} size={40} />}
             <ThemedText style={{ fontSize: 20, lineHeight: 26, fontWeight: 800 }}>{it.text}</ThemedText>
+            <DcFaces names={it.fooled} keys={it.fooled_photos} photo={photo} />
             <ThemedText type="small" themeColor="textSecondary">
               {it.fooled.length ? `${truth ? 'Found by' : 'Fooled'}: ${it.fooled.join(', ')}` : truth ? 'Nobody found it.' : 'Fooled nobody.'}
               {mineVote ? ' (your pick)' : ''}
@@ -359,10 +428,10 @@ function Break({ st, reload }: { st: DcState; reload: () => void }) {
   );
 }
 
-function Paused({ st }: { st: DcState }) {
+function Paused({ st, photo }: { st: DcState; photo: PhotoFn }) {
   return (
     <View style={{ gap: 12 }}>
-      <QuestionCard st={st} />
+      <QuestionCard st={st} photo={photo} />
       <ThemedText style={{ fontWeight: 800 }}>Paused by staff. The clock picks up where it stopped.</ThemedText>
     </View>
   );

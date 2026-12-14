@@ -5,9 +5,11 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
 
+import { DcAvatar } from '@/components/dc-avatar';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { searchVenues, type SearchHit } from '@/lib/api';
+import { dcHidePhoto, usePhotoUrls } from '@/lib/dcphotos';
 import {
   dcAdminNight, dcAdminNights, dcHideFake, dcSchedule, dcStaff, type DcAdminNight,
 } from '@/lib/dontcrack';
@@ -160,6 +162,7 @@ function NightControl({ id, onBack }: { id: number; onBack: () => void }) {
   const [d, setD] = useState<Awaited<ReturnType<typeof dcAdminNight>> | undefined>(undefined);
   const load = useCallback(() => { dcAdminNight(id).then(setD).catch(() => setD(null)); }, [id]);
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, [load]);
+  const photo = usePhotoUrls(id, d?.players.map((p) => p.photo) ?? []);
   async function act(fn: 'dc_cancel_night' | 'dc_start_now' | 'dc_pause' | 'dc_resume') {
     try {
       const r = await dcStaff(fn, id);
@@ -202,6 +205,22 @@ function NightControl({ id, onBack }: { id: number; onBack: () => void }) {
               {!f.hidden && f.kind === 'player' && <Chip label="Hide" on={false} onPress={() => dcHideFake(f.id).then(load)} />}
             </View>
           ))}
+        </>
+      )}
+      {d.players.some((p) => p.photo) && (
+        <>
+          <Heading>Photos</Heading>
+          <ThemedText type="small" themeColor="textSecondary">Hiding a photo takes it off the TV and every phone right away. The player shows as initials.</ThemedText>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+            {d.players.filter((p) => p.photo).map((p) => (
+              <View key={p.photo!} style={{ alignItems: 'center', gap: 4, width: 96, opacity: p.photo_hidden ? 0.4 : 1 }}>
+                <DcAvatar name={p.name} url={photo(p.photo)} size={72} />
+                <ThemedText type="small" numberOfLines={1}>{p.name}</ThemedText>
+                <Chip label={p.photo_hidden ? 'Show' : 'Hide photo'} on={false}
+                  onPress={() => dcHidePhoto(id, p.photo!, !p.photo_hidden).then(load).catch((e) => Alert.alert('Not done', String(e)))} />
+              </View>
+            ))}
+          </View>
         </>
       )}
       <Heading>Players ({d.players.length})</Heading>

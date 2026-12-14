@@ -37,6 +37,15 @@
   .qr img { width: 16vh; height: 16vh; display: block; }
   .big { font-size: 9vh; font-weight: 900; }
   .podium div { font-size: 5vh; font-weight: 800; margin: 1vh 0; }
+  /* Faces: join selfies in a ring drawn in the brewery's colours (from its logo), initials if none. */
+  :root { --f1: var(--amber); --f2: var(--gold); }
+  .face { border-radius: 50%; padding: .45vh; background: conic-gradient(var(--f1), var(--f2), var(--f1)); flex: none; }
+  .face > * { width: 100%; height: 100%; border-radius: 50%; display: block; object-fit: cover; background: var(--card); }
+  .face .ini { display: flex; align-items: center; justify-content: center; font-weight: 900; color: var(--ink); }
+  .wall { display: flex; flex-wrap: wrap; gap: 2vh 1.6vw; align-content: flex-start; overflow: hidden; }
+  .wall .p { display: flex; flex-direction: column; align-items: center; gap: .6vh; width: 15vh; }
+  .wall .p .nm { font-size: 2vh; max-width: 15vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .faces { display: flex; flex-wrap: wrap; gap: .8vh; margin-top: .8vh; }
   @keyframes in { from { opacity: 0; transform: translateY(2vh); } to { opacity: 1; transform: none; } }
   @media (max-aspect-ratio: 1/1) { .grid { grid-template-columns: 1fr; } }
 </style>
@@ -53,6 +62,8 @@ const code = (new URLSearchParams(location.search).get('code') || '').toUpperCas
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let t = null, offset = 0, lastKey = '', revealKey = '', revealShown = 0, advanced = '';
+// Photo keys -> signed links from the dc-photos function (links last 10 minutes).
+let photoUrls = {}, photoAt = 0, photoBusy = false, colorsFor = '';
 
 async function rpc(fn, body) {
   const r = await fetch(SB + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -64,7 +75,60 @@ async function load() {
   try { t = await rpc('dc_tv', { p_code: code }); } catch (e) { return; }
   if (!t) { $('view').innerHTML = '<h1>No game night with code ' + esc(code) + '.</h1>'; return; }
   offset = new Date(t.server_now).getTime() - Date.now();
+  brandColors();
+  await photos();
   render();
+}
+function keysOnScreen() {
+  const k = (t.people || []).map((p) => p.photo);
+  (t.reveal || []).forEach((o) => k.push(...(o.author_photos || []), ...(o.fooled_photos || [])));
+  k.push(t.about_photo);
+  return k.filter(Boolean);
+}
+async function photos() {
+  const keys = keysOnScreen();
+  if (!keys.length || photoBusy) return;
+  if (keys.every((k) => photoUrls[k]) && Date.now() - photoAt < 8 * 60000) return;
+  photoBusy = true;
+  try {
+    const r = await fetch(SB + '/functions/v1/dc-photos', { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+    const d = await r.json();
+    if (d.ok) { photoUrls = d.urls || {}; photoAt = Date.now(); lastKey = ''; }
+  } catch (e) { /* initials until the next try */ } finally { photoBusy = false; }
+}
+const initials = (n) => String(n || '').split(/\s+/).filter((w) => /^[a-z0-9]/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+function face(name, key, vh) {
+  const u = key && photoUrls[key];
+  const inner = u ? '<img src="' + esc(u) + '" alt="' + esc(name) + '">' : '<div class="ini" style="font-size:' + (vh * 0.36) + 'vh">' + esc(initials(name)) + '</div>';
+  return '<div class="face" style="width:' + vh + 'vh;height:' + vh + 'vh">' + inner + '</div>';
+}
+function faces(names, keys, vh) {
+  return names && names.length ? '<div class="faces">' + names.map((n, i) => face(n, (keys || [])[i], vh)).join('') + '</div>' : '';
+}
+// The brewery's colours: the two most common strong colours in its logo, if it has one.
+function brandColors() {
+  if (!t.venue_id || colorsFor === t.venue_id) return;
+  colorsFor = t.venue_id;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 48;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0, 48, 48);
+      const px = g.getImageData(0, 0, 48, 48).data, bins = {};
+      for (let i = 0; i < px.length; i += 4) {
+        const [r, gr, b, a] = [px[i], px[i + 1], px[i + 2], px[i + 3]];
+        const mx = Math.max(r, gr, b), mn = Math.min(r, gr, b);
+        if (a < 200 || mx < 50 || mx - mn < 40) continue;          // skip clear, dark, grey and white
+        const k = (r >> 5) + ',' + (gr >> 5) + ',' + (b >> 5);
+        bins[k] = (bins[k] || 0) + 1;
+      }
+      const top = Object.entries(bins).sort((a, b) => b[1] - a[1]).filter((x) => x[1] > 20).slice(0, 2)
+        .map(([k]) => 'rgb(' + k.split(',').map((v) => v * 32 + 16).join(',') + ')');
+      if (top[0]) { document.documentElement.style.setProperty('--f1', top[0]); document.documentElement.style.setProperty('--f2', top[1] || top[0]); }
+    } catch (e) { /* keep Crackem amber */ }
+  };
+  img.src = SB + '/storage/v1/object/public/logos/' + encodeURIComponent(t.venue_id) + '.png';
 }
 function left() {
   if (!t) return 0;
@@ -92,14 +156,15 @@ function render() {
   } else if (t.status === 'scheduled' || t.status === 'lobby') {
     h = '<div class="grid"><div><div class="muted" style="font-size:3vh">Room code</div><div class="code">' + esc(t.room_code) + '</div>' +
       '<h1 style="margin-top:3vh">' + t.players + (t.players === 1 ? ' player' : ' players') + ' in</h1>' +
-      '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>' +
+      (t.people ? '<div class="wall" style="margin-top:2vh;max-height:40vh">' + t.people.map((p) => '<div class="p">' + face(p.name, p.photo, 13) + '<div class="nm">' + esc(p.name) + '</div></div>').join('') + '</div>'
+                : '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>') +
       (t.promo ? '<div class="card" style="margin-top:3vh;font-size:3vh">' + esc(t.promo) + '</div>' : '') + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:2vh"><div class="card"><div style="font-size:3vh;font-weight:800">How to play</div>' +
       '<div class="muted">Everyone writes a fake answer. Then pick the real one. 1,000 points for the truth, 500 for every player your lie fools.</div></div>' + qr() + '</div></div>';
   } else if (t.status === 'paused') {
     h = (t.question ? '<h1>' + esc(t.question) + '</h1>' : '') + '<div class="big">Paused</div>';
   } else if (t.phase === 'write' || t.phase === 'vote') {
-    h = (t.about ? '<div class="about">ABOUT ' + esc(t.about.toUpperCase()) + '</div>' : '') + '<h1>' + esc(t.question) + '</h1>' +
+    h = (t.about ? '<div style="display:flex;align-items:center;gap:2vw">' + face(t.about, t.about_photo, 16) + '<div class="about">ABOUT ' + esc(t.about.toUpperCase()) + '</div></div>' : '') + '<h1>' + esc(t.question) + '</h1>' +
       (t.multiplier > 1 ? '<div class="muted" style="font-size:3vh">Points x' + t.multiplier + '</div>' : '') +
       '<div class="big" style="margin-top:auto">' + (t.phase === 'write' ? 'Write a fake answer' : 'Pick the truth') + '</div>' +
       '<div style="font-size:4vh">' + (t.done ?? 0) + ' of ' + (t.of ?? 0) + (t.phase === 'write' ? ' answers in' : ' votes in') + '</div>';
@@ -112,7 +177,9 @@ function render() {
         const truth = o.kind === 'truth';
         const lbl = truth ? 'THE TRUTH' : o.kind === 'house' ? 'HOUSE LIE' : 'LIE BY ' + o.authors.map((a) => a.toUpperCase()).join(' & ');
         const who = o.fooled.length ? (truth ? 'Found by ' : 'Fooled ') + o.fooled.join(', ') : (truth ? 'Nobody found it.' : 'Fooled nobody.');
-        return '<div class="card opt' + (truth ? ' truth' : '') + '"><div class="lbl">' + esc(lbl) + '</div><div class="t">' + esc(o.text) + '</div><div class="who">' + esc(who) + '</div></div>';
+        return '<div class="card opt' + (truth ? ' truth' : '') + '"><div style="display:flex;align-items:center;gap:1.4vw">' +
+          (o.kind === 'player' ? faces(o.authors, o.author_photos, 7).replace('class="faces"', 'class="faces" style="margin:0"') : '') +
+          '<div class="lbl">' + esc(lbl) + '</div></div><div class="t">' + esc(o.text) + '</div>' + faces(o.fooled, o.fooled_photos, 5) + '<div class="who">' + esc(who) + '</div></div>';
       }).join('') + '</div>';
   } else if (t.phase === 'break') {
     h = '<div class="grid"><div class="card"><div class="lbl" style="margin-bottom:1vh">LEADERBOARD</div>' + board(t.leaderboard) + '</div>' +
