@@ -142,7 +142,7 @@ function board(rows) {
 }
 function qr() {
   return '<div class="card"><div style="font-size:3vh;font-weight:800;margin-bottom:1.4vh">Play on your phone</div><div class="qr"><img src="../tv/qr-get.svg" alt="QR code to get the Crackem app"></div>' +
-    '<div class="muted" style="margin-top:1.2vh">Get Crackem, open this brewery, tap Join. Not at the brewery’s location? Use room code <b>' + esc(t.room_code) + '</b>.</div></div>';
+    '<div class="muted" style="margin-top:1.2vh">Get Crackem, open this brewery and tap Join. Your phone needs to be here, with location on.</div></div>';
 }
 function render() {
   const live = t.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(t.phase);
@@ -154,7 +154,7 @@ function render() {
       (t.top || []).map((p) => '<div>' + ['🥇', '🥈', '🥉'][p.place - 1] + ' ' + esc(p.name) + ' · ' + p.score.toLocaleString() + '</div>').join('') + '</div>' +
       '<div class="grid"><div class="card">' + board(t.leaderboard) + '</div>' + qr() + '</div>';
   } else if (t.status === 'scheduled' || t.status === 'lobby') {
-    h = '<div class="grid"><div><div class="muted" style="font-size:3vh">Room code</div><div class="code">' + esc(t.room_code) + '</div>' +
+    h = '<div class="grid"><div><div class="muted" style="font-size:3vh">Play on your phone, here at the brewery</div><div class="code" style="font-size:11vh;letter-spacing:0">Open Crackem, tap Join</div>' +
       '<h1 style="margin-top:3vh">' + t.players + (t.players === 1 ? ' player' : ' players') + ' in</h1>' +
       (t.people ? '<div class="wall" style="margin-top:2vh;max-height:40vh">' + t.people.map((p) => '<div class="p">' + face(p.name, p.photo, 13) + '<div class="nm">' + esc(p.name) + '</div></div>').join('') + '</div>'
                 : '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>') +

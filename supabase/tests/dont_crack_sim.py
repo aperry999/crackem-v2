@@ -457,20 +457,20 @@ check("staff never count toward the bill", bill == 5, str(bill))
 check("a player outside the geofence keeps playing (no location check after joining)", n["status"] == "finished")
 
 # ---------------------------------------------------------------------------------------------
-print("== Room code joins")
+print("== On-site joins only")
 vid, lat, lon = make_venue("dcsim_clt")
 nid = schedule(vid)
 rc_here, rc_away, rc_bad = make_users(3, "rc")
 db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
 code = night(nid)["room_code"]
-r = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, code.lower()), uid=rc_away)   # ~1 km away
-check("room code joins from away, no check-in needed", r["ok"] is True and r["method"] == "room_code", str(r))
+r = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, code.lower()), uid=rc_away)   # ~1 km away, right code
+check("away from the brewery: the room code doesn't let you in", r["ok"] is False and r["reason"] == "too_far", str(r))
 check("  ...and no check-in is started away from the brewery",
       db.v("select count(*) from checkins where user_id=%s", (rc_away,)) == 0)
 r = db.v("select dc_join(%s,null,null,%s)", (nid, code), uid=rc_here)
-check("room code joins with no location at all", r["ok"] is True, str(r))
-r = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, "ZZZZZ"), uid=rc_bad)
-check("a wrong room code is refused", r["ok"] is False and r["reason"] == "bad_code", str(r))
+check("no location at all: refused even with the code", r["ok"] is False and r["reason"] == "too_far", str(r))
+r = db.v("select dc_join(%s,%s,%s,null,true)", (nid, lat, lon), uid=rc_here)
+check("a faked (mocked) location at the brewery is refused", r["ok"] is False and r["reason"] == "mocked", str(r))
 r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=rc_bad)
 st_ = state(nid, rc_bad)
 check("joining at the brewery starts the check-in dwell (pending)",
@@ -827,6 +827,7 @@ def leave_phase(n):
         marks["tvcount"] = db.v("select dc_tv(%s)", (code,))["players"]
     if n["round_no"] == 2 and n["q_no"] == 1 and n["phase"] == "write" and "rejoin" not in marks:
         db.now += timedelta(seconds=1)   # comes back 1 s into the question
+        marks["rejoin_away"] = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, code), uid=lu[1])
         r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=lu[1])
         marks["rejoin"] = r
         marks["rejoin_sits_out"] = lu[1] not in [x[0] for x in db.q("select u::text from dc_active(%s) u", (nq,))]
@@ -839,6 +840,7 @@ n = run_night(nid, [lu[0], lu[1], lu[2], lu[3], lu[5]], write_skip=0, on_phase=l
 check("leave mid-game: off the game, out of the current question, can't write", marks.get("l1") == (True, True) and marks.get("l1_blocked"), str(marks))
 check("leave during a vote: their unused vote screen is dropped", marks.get("l2") is True, str(marks))
 check("players who left are off the leaderboard and the TV count", marks.get("board") is True and marks.get("tvcount") == 3, str(marks))
+check("rejoining also needs the phone at the brewery", (marks.get("rejoin_away") or {}).get("reason") == "too_far", str(marks.get("rejoin_away")))
 check("a player who left can rejoin while the night runs", (marks.get("rejoin") or {}).get("ok") is True, str(marks.get("rejoin")))
 check("  ...sits out the question in progress, plays from the next, score kept",
       marks.get("rejoin_sits_out") is True and marks.get("back_in") is True and marks.get("score_kept") is True, str(marks))

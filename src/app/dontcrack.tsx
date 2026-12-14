@@ -126,24 +126,20 @@ function Header({ st, left }: { st: DcState; left: number }) {
 }
 
 function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
-  const theme = useTheme();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const [needCode, setNeedCode] = useState(false);
-  const [code, setCode] = useState('');
+  const [away, setAway] = useState(false);
   // Optional selfie, taken before joining and uploaded right after. Skip hides it; play never waits on it.
   const [selfie, setSelfie] = useState<string | null>(null);
   const [skipped, setSkipped] = useState(false);
   const [camMsg, setCamMsg] = useState<string | null>(null);
   const open = ['lobby', 'live', 'paused'].includes(st.status);
-  const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, fontSize: 22, letterSpacing: 4, color: theme.text, backgroundColor: theme.backgroundElement };
-
-  async function go(withCode: boolean) {
+  // On site only: joining needs the phone at the brewery (no room-code joins).
+  async function go() {
     setBusy(true); setMsg(null);
     try {
-      // Send the location with a room code too: a phone at the brewery still starts its check-in.
       const at = await currentFix().catch(() => null);
-      const r = await dcJoin(st.night_id, at, withCode ? code.trim().toUpperCase() : null);
+      const r = await dcJoin(st.night_id, at, null);
       if (r.ok) {
         feedback('tap');
         if (selfie && !skipped) {
@@ -153,7 +149,7 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
         onJoined();
         return;
       }
-      if (r.reason === 'too_far') setNeedCode(true);
+      setAway(r.reason === 'too_far' || r.reason === 'mocked');
       setMsg(r.reason === 'not_open' && r.opens_at
         ? `The lobby opens at ${new Date(r.opens_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.`
         : DC_REASON[r.reason ?? ''] ?? 'Couldn’t join. Try again.');
@@ -189,20 +185,12 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
           {camMsg && <ThemedText type="small" themeColor="brand">{camMsg}</ThemedText>}
         </Card>
       )}
-      {open && !needCode && <Button label={busy ? 'Checking your location…' : st.left ? 'Rejoin the game' : 'Join the game'} disabled={busy} onPress={() => go(false)} />}
-      {open && needCode && (
-        <View style={{ gap: 8 }}>
-          <ThemedText type="smallBold" nativeID="lbl-code">Room code (on the TV)</ThemedText>
-          <TextInput accessibilityLabelledBy="lbl-code" style={input} value={code} onChangeText={setCode} autoCapitalize="characters"
-            autoCorrect={false} maxLength={5} placeholder="ABCDE" placeholderTextColor={theme.textSecondary} />
-          <Button label="Join with code" disabled={busy || code.trim().length !== 5} onPress={() => go(true)} />
-          <Button kind="quiet" label="Try my location again" disabled={busy} onPress={() => go(false)} />
-        </View>
-      )}
+      {open && <Button label={busy ? 'Checking your location…' : away ? 'Try my location again' : st.left ? 'Rejoin the game' : 'Join the game'}
+        disabled={busy} onPress={go} />}
       {!open && <ThemedText themeColor="textSecondary">The lobby opens an hour before the start.</ThemedText>}
       {msg && <ThemedText themeColor="brand">{msg}</ThemedText>}
       <ThemedText type="small" themeColor="textSecondary">
-        Joining at the brewery starts your check-in. Places and the badge need a confirmed check-in here by the end of the night.
+        You play at the brewery: joining checks your location and starts your check-in. Places and the badge need a confirmed check-in here by the end of the night.
       </ThemedText>
     </View>
   );
@@ -271,7 +259,7 @@ function Lobby({ st, left, reload }: { st: DcState; left: number; reload: () => 
         <ThemedText type="code" themeColor="amberInk" style={{ fontSize: 40, lineHeight: 48 }}>{st.players}</ThemedText>
         <ThemedText style={{ fontWeight: 700 }}>{st.players === 1 ? 'player in' : 'players in'}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
-          {waiting ? 'Waiting for at least 3 players to start.' : `Starts in ${mmss(left)}.`} Room code {st.room_code}.
+          {waiting ? 'Waiting for at least 3 players to start.' : `Starts in ${mmss(left)}.`}
         </ThemedText>
       </Card>
       {st.promo ? <ThemedText>{st.promo}</ThemedText> : null}
