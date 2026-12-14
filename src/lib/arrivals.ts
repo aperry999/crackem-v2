@@ -4,6 +4,9 @@
 // them in and shows a notification. Leaving after 15+ minutes also checks them in (server
 // side), in case the phone couldn't run the 15-minute check. Needs "Always" location.
 // No tracking: only enter/exit of those 20 circles, plus readings while at a brewery.
+// Android also gets a coarse "you've moved" reading every so often (MOVE_TASK): its exit events
+// for the big area circle were sometimes missed, which left the phone watching breweries near
+// home while the person sat at Rockpit for an hour (Dec 13).
 // Off by default; turned on from the You tab.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -16,6 +19,9 @@ import { supabase } from './supabase';
 
 export const ARRIVAL_TASK = 'crackem-arrivals';
 export const DWELL_TASK = 'crackem-dwell';
+export const MOVE_TASK = 'crackem-moves';
+const CENTRE_KEY = 'crackem.arrivals.centre';   // where the circles were last centred
+const MOVE_REFRESH_M = 500;                      // moved this far from that spot: re-centre
 const DWELL_KEY = 'crackem.arrivals.dwell';     // { venue, at } while counting a visit
 const DWELL_MS = 15 * 60e3;
 const DWELL_GIVE_UP_MS = 3 * 60 * 60e3;
@@ -136,6 +142,21 @@ if (Platform.OS !== 'web') {
     },
   );
 
+  // Android backup: a coarse reading after moving roughly 800 m. If we're far from where the
+  // circles were centred, re-centre them (this is what the area exit should have done).
+  TaskManager.defineTask<{ locations: Location.LocationObject[] }>(MOVE_TASK, async ({ data, error }) => {
+    if (error || !data?.locations?.length) return;
+    const fix = data.locations[data.locations.length - 1];
+    try {
+      const centre = JSON.parse((await AsyncStorage.getItem(CENTRE_KEY)) ?? 'null') as
+        { latitude: number; longitude: number } | null;
+      if (centre && metres(centre, fix.coords) < MOVE_REFRESH_M) return;
+      await refreshRegions(fix);
+    } catch {
+      // Offline: the next reading tries again.
+    }
+  });
+
   // One reading a minute while counting a visit. After 15 minutes, ask the server to check
   // them in; it re-checks the distance and its own arrival record.
   TaskManager.defineTask<{ locations: Location.LocationObject[] }>(DWELL_TASK, async ({ data, error }) => {
@@ -171,6 +192,23 @@ if (Platform.OS !== 'web') {
   });
 }
 
+async function startMoveWatch() {
+  if (Platform.OS !== 'android') return;
+  if (await Location.hasStartedLocationUpdatesAsync(MOVE_TASK).catch(() => false)) return;
+  // No foreground service, so no extra notification: Android delivers these a few times an hour
+  // at most, which is plenty for noticing a drive across town.
+  await Location.startLocationUpdatesAsync(MOVE_TASK, {
+    accuracy: Location.Accuracy.Low, distanceInterval: 800, timeInterval: 5 * 60e3,
+    deferredUpdatesDistance: 800, deferredUpdatesInterval: 5 * 60e3,
+  }).catch(() => {});
+}
+
+async function stopMoveWatch() {
+  if (await Location.hasStartedLocationUpdatesAsync(MOVE_TASK).catch(() => false)) {
+    await Location.stopLocationUpdatesAsync(MOVE_TASK).catch(() => {});
+  }
+}
+
 export async function arrivalsOn() {
   return (await AsyncStorage.getItem(KEY).catch(() => null)) === '1';
 }
@@ -190,16 +228,25 @@ export async function enableArrivals(): Promise<boolean> {
 
 export async function disableArrivals() {
   await AsyncStorage.setItem(KEY, '0');
-  await AsyncStorage.multiRemove([INSIDE_KEY, WATCHED_KEY]).catch(() => {});
+  await AsyncStorage.multiRemove([INSIDE_KEY, WATCHED_KEY, CENTRE_KEY]).catch(() => {});
   await stopDwell();
+  await stopMoveWatch();
   if (await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false)) {
     await Location.stopGeofencingAsync(ARRIVAL_TASK);
   }
 }
 
+let refreshing: Promise<void> | null = null;
+
 /** Point the geofences at the 19 nearest breweries plus the area around them. Called on app
- *  open, after each exit, and on leaving the area. */
-export async function refreshRegions() {
+ *  open, after each exit, on leaving the area, and (Android) after moving ~800 m. */
+export function refreshRegions(fix?: Location.LocationObject): Promise<void> {
+  // App open and a background wake-up can land together: run one at a time.
+  refreshing ??= doRefresh(fix).finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+async function doRefresh(fix?: Location.LocationObject) {
   if (Platform.OS === 'web' || !(await arrivalsOn())) return;
   const bg = await Location.getBackgroundPermissionsAsync();
   if (bg.status !== 'granted') return;
@@ -208,8 +255,11 @@ export async function refreshRegions() {
     await Notifications.requestPermissionsAsync().catch(() => null);
   }
   // A fresh reading: an old cached one (from home, say) would centre everything on the wrong place.
-  const here = await Location.getLastKnownPositionAsync({ maxAge: 2 * 60e3, requiredAccuracy: 200 })
+  // A coarse background fix is fine for picking the 19 nearest, but not for "standing inside one".
+  const here = (fix && fix.coords.accuracy != null && fix.coords.accuracy <= 200 ? fix : null)
+    ?? await Location.getLastKnownPositionAsync({ maxAge: 2 * 60e3, requiredAccuracy: 200 })
     ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+  await startMoveWatch();
   const { data } = await supabase.rpc('geofence_venues', {
     p_lat: here.coords.latitude, p_lon: here.coords.longitude, p_limit: VENUE_COUNT,
   });
@@ -218,6 +268,7 @@ export async function refreshRegions() {
     notifyOnEnter: true, notifyOnExit: true,
   }));
   if (!venues.length) return;
+  await AsyncStorage.setItem(CENTRE_KEY, JSON.stringify({ latitude: here.coords.latitude, longitude: here.coords.longitude })).catch(() => {});
   // The area: out to the farthest watched brewery (1–20 km). Past it, a closer set exists.
   const centre = { latitude: here.coords.latitude, longitude: here.coords.longitude };
   const far = Math.max(...venues.map((v) => metres(centre, v)));
@@ -229,6 +280,21 @@ export async function refreshRegions() {
   if (ids !== prev || !(await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false))) {
     await Location.startGeofencingAsync(ARRIVAL_TASK, [...venues, area]);
     await writeSet(WATCHED_KEY, new Set(venues.map((r) => r.identifier)));
+  }
+  // Still marked as inside a brewery we're clearly not at (its exit never came, or it's no longer
+  // watched): forget it, or the next visit there is skipped as "already inside". No departure is
+  // sent: we don't know when they really left, and a late one could credit a visit that was short.
+  const inside = await readSet(INSIDE_KEY);
+  const pos = new Map(venues.map((v) => [v.identifier, v]));
+  const stale = [...inside].filter((id) => {
+    const v = pos.get(id);
+    return !v || metres(centre, v) > 250 + (here.coords.accuracy ?? 0);
+  });
+  if (stale.length) {
+    stale.forEach((id) => inside.delete(id));
+    await writeSet(INSIDE_KEY, inside);
+    const dwell = await readDwell();
+    if (dwell && stale.includes(dwell.venue)) await stopDwell();
   }
   // Already standing inside one: iPhones send no "enter" for a circle you're in when it's added,
   // so start the visit here (once; handleEnter skips one already counting).
