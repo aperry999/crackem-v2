@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Don't Crack</title>
+<style>
+  :root { --bg: #14110d; --card: #201b15; --ink: #f6efe4; --muted: #b8ab97; --line: #3a3127; --amber: #f2a33a; --gold: #ffd36b; --hop: #8fbf5a; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 2.4vh/1.35 system-ui, -apple-system, Segoe UI, sans-serif; overflow: hidden; }
+  main { height: 100%; display: flex; flex-direction: column; padding: 4vh 5vw; gap: 3vh; }
+  header { display: flex; align-items: baseline; gap: 2vw; }
+  .eyebrow { color: var(--amber); font-weight: 800; letter-spacing: .12em; font-size: 2.2vh; flex: 1; }
+  .clock { font-size: 7vh; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .clock.low { color: #ff7a6b; }
+  h1 { font-size: 6.4vh; line-height: 1.1; margin: 0; }
+  .about { color: var(--gold); font-weight: 800; font-size: 3vh; letter-spacing: .08em; }
+  .muted { color: var(--muted); }
+  .code { font-size: 22vh; font-weight: 900; letter-spacing: .12em; line-height: 1; color: var(--gold); }
+  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 4vw; flex: 1; min-height: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 2vh; padding: 2.4vh 2.8vh; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 2vw; padding: 1.1vh 1.4vw; border-bottom: 1px solid var(--line); font-size: 3.4vh; }
+  li .r { width: 2.2em; color: var(--muted); font-weight: 800; }
+  li .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li .s { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .opt { margin-bottom: 2vh; animation: in .5s ease-out; }
+  .opt .t { font-size: 5vh; font-weight: 900; line-height: 1.1; }
+  .opt .who { font-size: 2.8vh; color: var(--muted); margin-top: .6vh; }
+  .opt.truth { border-color: var(--hop); border-width: 3px; }
+  .opt.truth .lbl { color: var(--hop); }
+  .lbl { font-weight: 800; letter-spacing: .1em; font-size: 2.2vh; color: var(--amber); }
+  .names { display: flex; flex-wrap: wrap; gap: 1vh 1.6vw; font-size: 3vh; }
+  .qr { background: #fff; padding: 1.4vh; border-radius: 1.4vh; width: max-content; }
+  .qr img { width: 16vh; height: 16vh; display: block; }
+  .big { font-size: 9vh; font-weight: 900; }
+  .podium div { font-size: 5vh; font-weight: 800; margin: 1vh 0; }
+  @keyframes in { from { opacity: 0; transform: translateY(2vh); } to { opacity: 1; transform: none; } }
+  @media (max-aspect-ratio: 1/1) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header><div class="eyebrow" id="eyebrow">DON’T CRACK</div><div class="clock" id="clock"></div></header>
+  <section id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:3vh"><h1>Loading…</h1></section>
+</main>
+<script>
+const SB = 'https://dxdeqsoixtrbxyyhefdg.supabase.co';
+const KEY = 'sb_publishable_cakFUqdutMamBh8wTmp1jg_6CV91ro_';
+const code = (new URLSearchParams(location.search).get('code') || '').toUpperCase();
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let t = null, offset = 0, lastKey = '', revealKey = '', revealShown = 0, advanced = '';
+
+async function rpc(fn, body) {
+  const r = await fetch(SB + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function load() {
+  if (!code) { $('view').innerHTML = '<h1>Add ?code= and the room code to the link.</h1>'; return; }
+  try { t = await rpc('dc_tv', { p_code: code }); } catch (e) { return; }
+  if (!t) { $('view').innerHTML = '<h1>No game night with code ' + esc(code) + '.</h1>'; return; }
+  offset = new Date(t.server_now).getTime() - Date.now();
+  render();
+}
+function left() {
+  if (!t) return 0;
+  if (t.status === 'paused') return Math.ceil((t.paused_remaining_ms || 0) / 1000);
+  if (!t.ends_at) return 0;
+  return Math.max(0, Math.ceil((new Date(t.ends_at).getTime() - Date.now() - offset) / 1000));
+}
+const mmss = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+function board(rows) {
+  return '<ol>' + (rows || []).map((p) => '<li><span class="r">' + p.rank + '</span><span class="n">' + esc(p.name) + '</span><span class="s">' + p.score.toLocaleString() + '</span></li>').join('') + '</ol>';
+}
+function qr() {
+  return '<div class="card"><div style="font-size:3vh;font-weight:800;margin-bottom:1.4vh">Play on your phone</div><div class="qr"><img src="../tv/qr-get.svg" alt="QR code to get the Crackem app"></div>' +
+    '<div class="muted" style="margin-top:1.2vh">Get Crackem, open this brewery, tap Join. Not at the brewery’s location? Use room code <b>' + esc(t.room_code) + '</b>.</div></div>';
+}
+function render() {
+  const live = t.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(t.phase);
+  $('eyebrow').textContent = 'DON’T CRACK · ' + t.venue.toUpperCase() + (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
+  let h = '';
+  if (t.status === 'cancelled') h = '<h1>Tonight’s game night was cancelled.</h1>';
+  else if (t.status === 'finished') {
+    h = '<div class="lbl">' + esc(t.title || 'FINAL') + '</div><div class="podium">' +
+      (t.top || []).map((p) => '<div>' + ['🥇', '🥈', '🥉'][p.place - 1] + ' ' + esc(p.name) + ' · ' + p.score.toLocaleString() + '</div>').join('') + '</div>' +
+      '<div class="grid"><div class="card">' + board(t.leaderboard) + '</div>' + qr() + '</div>';
+  } else if (t.status === 'scheduled' || t.status === 'lobby') {
+    h = '<div class="grid"><div><div class="muted" style="font-size:3vh">Room code</div><div class="code">' + esc(t.room_code) + '</div>' +
+      '<h1 style="margin-top:3vh">' + t.players + (t.players === 1 ? ' player' : ' players') + ' in</h1>' +
+      '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>' +
+      (t.promo ? '<div class="card" style="margin-top:3vh;font-size:3vh">' + esc(t.promo) + '</div>' : '') + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:2vh"><div class="card"><div style="font-size:3vh;font-weight:800">How to play</div>' +
+      '<div class="muted">Everyone writes a fake answer. Then pick the real one. 1,000 points for the truth, 500 for every player your lie fools.</div></div>' + qr() + '</div></div>';
+  } else if (t.status === 'paused') {
+    h = (t.question ? '<h1>' + esc(t.question) + '</h1>' : '') + '<div class="big">Paused</div>';
+  } else if (t.phase === 'write' || t.phase === 'vote') {
+    h = (t.about ? '<div class="about">ABOUT ' + esc(t.about.toUpperCase()) + '</div>' : '') + '<h1>' + esc(t.question) + '</h1>' +
+      (t.multiplier > 1 ? '<div class="muted" style="font-size:3vh">Points x' + t.multiplier + '</div>' : '') +
+      '<div class="big" style="margin-top:auto">' + (t.phase === 'write' ? 'Write a fake answer' : 'Pick the truth') + '</div>' +
+      '<div style="font-size:4vh">' + (t.done ?? 0) + ' of ' + (t.of ?? 0) + (t.phase === 'write' ? ' answers in' : ' votes in') + '</div>';
+  } else if (t.phase === 'reveal') {
+    const items = t.reveal || [];
+    const key = t.round + '/' + t.q;
+    if (key !== revealKey) { revealKey = key; revealShown = 1; }
+    h = '<h1 style="font-size:4.4vh">' + esc(t.question) + '</h1><div style="flex:1;min-height:0;overflow:hidden">' +
+      items.slice(Math.max(0, revealShown - 3), revealShown).map((o) => {
+        const truth = o.kind === 'truth';
+        const lbl = truth ? 'THE TRUTH' : o.kind === 'house' ? 'HOUSE LIE' : 'LIE BY ' + o.authors.map((a) => a.toUpperCase()).join(' & ');
+        const who = o.fooled.length ? (truth ? 'Found by ' : 'Fooled ') + o.fooled.join(', ') : (truth ? 'Nobody found it.' : 'Fooled nobody.');
+        return '<div class="card opt' + (truth ? ' truth' : '') + '"><div class="lbl">' + esc(lbl) + '</div><div class="t">' + esc(o.text) + '</div><div class="who">' + esc(who) + '</div></div>';
+      }).join('') + '</div>';
+  } else if (t.phase === 'break') {
+    h = '<div class="grid"><div class="card"><div class="lbl" style="margin-bottom:1vh">LEADERBOARD</div>' + board(t.leaderboard) + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:2vh">' + (t.promo ? '<div class="card" style="font-size:3.4vh">' + esc(t.promo) + '</div>' : '') +
+      '<div class="card"><div style="font-size:3vh;font-weight:800">Round ' + (t.round + 1) + ' counts ' + (t.round + 1 === 2 ? 'double' : 'triple') + '</div>' +
+      (t.round + 1 === 3 ? '<div class="muted">Answer a prompt in the app for a chance to be a question.</div>' : '') + '</div>' + qr() + '</div></div>';
+  }
+  const k = h;
+  if (k !== lastKey) { $('view').innerHTML = h; lastKey = k; }
+}
+function tick() {
+  if (!t) return;
+  const s = left();
+  const live = ['scheduled', 'lobby', 'live'].includes(t.status) && t.ends_at;
+  $('clock').textContent = live || t.status === 'paused' ? mmss(s) : '';
+  $('clock').className = 'clock' + (s <= 5 && t.status === 'live' ? ' low' : '');
+  // Keep the night moving even if every phone is closed.
+  const key = t.phase + '/' + t.round + '/' + t.q + '/' + t.ends_at;
+  if (live && s === 0 && advanced !== key) {
+    advanced = key;
+    setTimeout(() => rpc('dc_advance', { p_night: t.night_id }).catch(() => {}).finally(load), 400 + Math.random() * 600);
+  }
+}
+setInterval(() => { if (t && t.phase === 'reveal' && revealShown < (t.reveal || []).length) { revealShown++; lastKey = ''; render(); } }, 3500);
+load();
+setInterval(load, 2000);
+setInterval(tick, 250);
+</script>
+</body>
+</html>

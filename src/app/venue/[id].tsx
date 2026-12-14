@@ -14,6 +14,8 @@ import { CHECKIN_FAIL } from '@/lib/checkin';
 import { IncentiveButton } from '@/components/incentive';
 import { TriviaCard } from '@/components/trivia-card';
 import { CrackitCard } from '@/components/crackit-card';
+import { DontCrackCard } from '@/components/dontcrack-card';
+import { dcVenueNights, type DcVenueNight } from '@/lib/dontcrack';
 import { remindAt } from '@/lib/reminders';
 import { useSession } from '@/lib/use-session';
 import { useTheme } from '@/hooks/use-theme';
@@ -52,6 +54,7 @@ export default function VenueScreen() {
   const [trivia, setTrivia] = useState<TriviaStatus | null>(null);
   const [here, setHere] = useState<boolean | null>(null);
   const [crackit, setCrackit] = useState<CrackitStatus | null>(null);
+  const [dcNights, setDcNights] = useState<DcVenueNight[]>([]);
   const [pull, setPull] = useState(0);   // pull to refresh: reload and read location fresh
   // On focus, so the page shows staff edits after Edit listing.
   useFocusEffect(useCallback(() => {
@@ -67,6 +70,7 @@ export default function VenueScreen() {
     incentiveStatus([id]).then((m) => setIncentive(m.get(id) ?? null)).catch(() => {});
     spinStatus(id).then(setSpin).catch(() => setSpin(null));
     crackitStatus(id).then(setCrackit).catch(() => setCrackit(null));
+    dcVenueNights(id).then(setDcNights).catch(() => setDcNights([]));
     triviaStatus(id).then((t) => {
       setTrivia(t);
       // Only matters when Play could show: checked in here and rounds left today.
@@ -160,6 +164,7 @@ export default function VenueScreen() {
             : spin.is_day ? `🎡 ${spin.day_name} Spin Day: spin the wheel` : `🎡 Spin Day (${spin.days}): staff preview`}
           onPress={() => router.push({ pathname: '/spin', params: { venueId: id, venue: venue.name } })} />
       )}
+      {dcNights.length > 0 && <DontCrackCard nights={dcNights} signedIn={!!session} />}
       {crackit && <CrackitCard c={crackit} venueId={id} venueName={venue.name} signedIn={!!session} here={here} />}
       {trivia && <TriviaCard t={trivia} venueId={id} venueName={venue.name} signedIn={!!session} here={here} />}
       {(venue.menu_url || venue.taps_url) && (
