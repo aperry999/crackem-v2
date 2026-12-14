@@ -616,6 +616,149 @@ check("every channel message belongs to its own night", leak == 0, str(leak))
 a_user, b_night = nights[0][1][0], nights[1][0]
 can = db.v("select dc_in_night(%s)", (b_night,), uid=a_user)
 check("a player isn't allowed on another night's channel", can is False)
+
+# Join selfies -----------------------------------------------------------------------------------
+# Storage is stubbed here (storage.objects rows stand in for files); the Storage API itself
+# (signed links expiring, files deleted) is tested against the live project by dc_photos_live.py.
+def upload(nid, u, owner=None):
+    """Insert the object as the signed-in user, through the storage RLS policies."""
+    name = f"{nid}/{owner or u}.jpg"
+    try:
+        db.q("set role authenticated; insert into storage.objects (bucket_id, name, owner) values ('dc-photos', %s, %s); reset role",
+             (name, u), uid=u)
+        return True
+    except psycopg2.Error:
+        db.c.cursor().execute("reset role")
+        return False
+
+
+vid, lat, lon = make_venue("dcsim_orl")
+nid = schedule(vid)
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+pu = make_users(5, "sel")          # pu[2] skips the selfie; pu[4] is an outsider
+check("join selfies: 4 players join", all(x["ok"] for x in join(nid, pu[:4], lat, lon)))
+for u in pu[:4]:
+    confirm_checkin(u, vid)
+check("join selfies: a player can't upload before joining", upload(nid, pu[4]) is False)
+check("join selfies: a player can't upload as someone else", upload(nid, pu[0], owner=pu[1]) is False)
+for u in (pu[0], pu[1], pu[3]):
+    assert upload(nid, u), u
+    r = db.v("select dc_set_photo(%s)", (nid,), uid=u)
+    assert r["ok"], r
+r = db.v("select dc_set_photo(%s)", (nid,), uid=pu[2])
+check("join selfies: recording a photo that was never uploaded is refused", r["ok"] is False and r["reason"] == "no_upload", str(r))
+key = {u: db.v("select photo_key from dc_players where night_id=%s and user_id=%s", (nid, u)) for u in pu[:4]}
+check("join selfies: skipper has no photo key", key[pu[2]] is None and all(key[u] for u in (pu[0], pu[1], pu[3])))
+tv = db.v("select dc_tv(%s)", (night(nid)["room_code"],))
+people = {p_["name"]: p_["photo"] for p_ in tv["people"]}
+check("TV lobby lists every player with a photo key or null (initials)",
+      len(people) == 4 and people.get("SEL2 S.", "x") is None and people.get("SEL0 S.") == key[pu[0]], str(people))
+pid = db.v("select id from dc_prompts order by sort limit 1")
+db.v("select dc_set_prompt(%s,%s,'Paper route')", (nid, pid), uid=pu[3])
+
+seen = {"reveals": 0, "r3_photo": None, "r3_tv": None, "bad": [], "after_hide": []}
+hidden = {"done": False}
+
+
+def photo_keys(st):
+    out = []
+    for it in st.get("reveal") or []:
+        out += it.get("author_photos", []) + it.get("fooled_photos", [])
+    if isinstance(st.get("question"), dict):
+        out.append(st["question"].get("about_photo"))
+    out.append(st.get("about_photo"))
+    out += [p_["photo"] for p_ in st.get("people") or []]
+    return out
+
+
+def on_phase(n):
+    if n["phase"] == "reveal" and n["status"] == "live":
+        seen["reveals"] += 1
+        for u in pu[:4]:
+            st = state(nid, u)
+            for it in st["reveal"]:
+                if len(it["author_photos"]) != len(it["authors"]) or len(it["fooled_photos"]) != len(it["fooled"]):
+                    seen["bad"].append("lengths")
+                # The skipper (SEL2) always shows as null, i.e. initials.
+                for nm, ph in list(zip(it["authors"], it["author_photos"])) + list(zip(it["fooled"], it["fooled_photos"])):
+                    if nm == "SEL2 S." and ph is not None:
+                        seen["bad"].append("skipper photo")
+                    if nm == "SEL0 S." and ph != key[pu[0]]:
+                        seen["bad"].append("sel0 photo")
+            if hidden["done"] and key[pu[1]] in photo_keys(st):
+                seen["after_hide"].append(u)
+        if hidden["done"] and key[pu[1]] in photo_keys(db.v("select dc_tv(%s)", (n["room_code"],))):
+            seen["after_hide"].append("tv")
+    if n["phase"] == "write" and n["round_no"] == 3:
+        st = state(nid, pu[0])
+        if st["question"].get("about") and st["question"].get("about_photo"):
+            seen["r3_photo"] = st["question"]["about_photo"]
+            seen["r3_tv"] = db.v("select dc_tv(%s)", (n["room_code"],)).get("about_photo")
+    # Staff hide SEL1's photo during round 2.
+    if n["round_no"] == 2 and not hidden["done"]:
+        before = db.v("select count(*) from realtime.messages where topic=%s and event='photos'", (f"dc_night:{nid}",))
+        r = db.v("select dc_hide_photo(%s,%s)", (nid, key[pu[1]]), uid=ADMIN)
+        after = db.v("select count(*) from realtime.messages where topic=%s and event='photos'", (f"dc_night:{nid}",))
+        hidden.update(done=True, ok=r["ok"], broadcast=after == before + 1)
+        sts = [state(nid, u) for u in pu[:4]] + [db.v("select dc_tv(%s)", (n["room_code"],))]
+        hidden["gone_now"] = all(key[pu[1]] not in photo_keys(x) for x in sts) and all(
+            (x.get("me") or {}).get("photo") is None for x in sts[1:2])
+
+
+# A non-staff player can't hide photos.
+try:
+    db.v("select dc_hide_photo(%s,%s)", (nid, key[pu[0]]), uid=pu[1]); nonstaff_hide = True
+except psycopg2.Error:
+    nonstaff_hide = False
+check("a player can't hide someone's photo", nonstaff_hide is False)
+
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+writes = {}
+n = run_night(nid, pu[:4], write_skip=0, on_phase=on_phase)
+skip_rounds = sorted({r[0] for r in db.q(
+    "select q.round_no from dc_fakes f join dc_night_questions q on q.id=f.nq_id where q.night_id=%s and f.user_id=%s", (nid, pu[2]))})
+skip_votes = db.v("select count(*) from dc_votes v join dc_night_questions q on q.id=v.nq_id where q.night_id=%s and v.user_id=%s", (nid, pu[2]))
+check("a player who skips the selfie writes in every round and votes", skip_rounds == [1, 2, 3] and skip_votes >= 10,
+      f"{skip_rounds} {skip_votes}")
+check("night with selfies finished", n["status"] == "finished", n["status"])
+check("reveals carry a photo (or null for initials) for every author and every fooled player",
+      seen["reveals"] == 15 and not seen["bad"], f"{seen['reveals']} {seen['bad'][:3]}")
+check("round 3: the featured player's photo shows with their question (phones and TV)",
+      seen["r3_photo"] == key[pu[3]] and seen["r3_tv"] == key[pu[3]], str(seen))
+check("hiding a photo: staff call works and broadcasts to the night's channel", hidden.get("ok") and hidden.get("broadcast"), str(hidden))
+check("a hidden photo is gone from every phone and the TV right away", hidden.get("gone_now") is True, str(hidden))
+check("  ...and stays gone for the rest of the night", not seen["after_hide"], str(seen["after_hide"][:3]))
+pp = db.v("select dc_photo_paths(%s,%s,null)", (nid, pu[0]))
+check("photo links for a player: their night only, hidden photo left out",
+      pp["ok"] and {i["key"] for i in pp["items"]} == {key[pu[0]], key[pu[3]]}, str(pp))
+pp = db.v("select dc_photo_paths(%s,%s,null)", (nid, ADMIN))
+check("staff photo links include the hidden one (so it can be shown again)", len(pp["items"]) == 3, str(pp))
+pp = db.v("select dc_photo_paths(%s,%s,null)", (nid, pu[4]))
+check("a player can't fetch photos from a night they didn't join", pp["ok"] is False and pp["reason"] == "not_joined", str(pp))
+pp = db.v("select dc_photo_paths(null,null,%s)", (n["room_code"],))
+check("the room code stops giving photos once the night is over", pp["ok"] is False, str(pp))
+check("a finished night's photos aren't due before an hour has passed", nid not in db.v("select dc_photo_nights_due()"))
+db.q("update dc_nights set finished_at = now() - interval '61 minutes' where id=%s", (nid,))
+check("a night's photos are due for deletion an hour after it finished", nid in db.v("select dc_photo_nights_due()"))
+try:
+    db.v("select dc_photos_purged(%s)", (nid,)); premature = True
+except psycopg2.Error:
+    premature = False
+check("a night can't be marked purged while its files are still there", premature is False)
+db.q("delete from storage.objects where bucket_id='dc-photos' and name like %s", (f"{nid}/%",))   # stands in for the Storage API
+db.v("select dc_photos_purged(%s)", (nid,))
+left_ = db.v("select count(*) from dc_players where night_id=%s and (photo_path is not null or photo_key is not null)", (nid,))
+check("after cleanup: night marked purged, no photo left on any player",
+      night(nid)["photos_purged_at"] is not None and left_ == 0 and nid not in db.v("select dc_photo_nights_due()"))
+# The 22-hour alert fires once for a night whose files linger.
+db.q("insert into storage.objects (bucket_id, name) values ('dc-photos', %s)", (f"{nid}/stuck.jpg",))
+db.q("update dc_nights set photos_purged_at = null, finished_at = now() - interval '23 hours' where id=%s", (nid,))
+db.v("select dc_photo_cleanup_tick()")
+db.v("select dc_photo_cleanup_tick()")
+check("files still there 22 hours after finish: one alert, not one per hour",
+      night(nid)["photos_alerted_at"] is not None)
+db.q("delete from storage.objects where bucket_id='dc-photos' and name like %s", (f"{nid}/%",))
+
 db.q("update app_config set value='45' where key='dc_write_secs'")
 db.q("update app_config set value='1000' where key='dc_pts_truth'")
 
