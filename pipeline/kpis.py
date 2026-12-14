@@ -8,7 +8,7 @@ or by default the last finished week, next to the week before it. Emails
 aperry@crackem.beer (Aubrey asked for it on 2026-12-14) and appends one row per week to the
 history CSV so trends can be charted. --dry-run prints the email instead of sending it.
 
-Counts leave out staff accounts and test breweries. Needs SUPABASE_URL and
+Counts leave out staff accounts and test breweries (app use: staff accounts only). Needs SUPABASE_URL and
 SUPABASE_SERVICE_KEY, plus SENDGRID_API_KEY to send.
 """
 import csv
@@ -29,6 +29,16 @@ ROWS = [
     ("active_users", "Active users (did anything below)"),
     ("new_accounts", "New accounts"),
     ("total_accounts", "Total accounts"),
+    (None, "App use"),
+    ("app_users", "People who opened the app"),
+    ("app_signed_in_users", "  of them signed in"),
+    ("app_daily_avg", "Average people per day"),
+    ("app_sessions", "App sessions"),
+    ("app_sessions_per_user", "Sessions per person"),
+    ("app_minutes_median", "Typical session (median minutes)"),
+    ("app_minutes_total", "Total minutes in the app"),
+    ("app_ios", "iPhone devices"),
+    ("app_android", "Android devices"),
     (None, "Check-ins"),
     ("checkins", "Check-ins counted"),
     ("checkin_users", "People who checked in"),
@@ -78,7 +88,9 @@ def week_bounds(monday):
 
 def kpis(monday):
     a, b = week_bounds(monday)
-    return rpc("admin_kpis", {"p_from": a, "p_to": b}) or {}
+    out = rpc("admin_kpis", {"p_from": a, "p_to": b}) or {}
+    out.update(rpc("admin_usage", {"p_from": a, "p_to": b}) or {})
+    return out
 
 
 def change(now, before):
@@ -114,10 +126,15 @@ def render(monday, cur, prev):
     top = cur.get("top_venues") or []
     if top:
         lines += ["", "TOP BREWERIES BY CHECK-INS"] + [f"{t['venue'][:w - 2]:<{w}}{t['checkins']:>8}" for t in top]
+    screens = cur.get("top_screens") or []
+    if screens:
+        lines += ["", "MOST-VIEWED SCREENS (views / people)"] + [
+            f"{t['screen'][:w - 2]:<{w}}{t['views']:>8}   {t['people']} people" for t in screens]
     lines += ["", f"Staff activity (not counted above): {cur.get('staff_checkins', 0)} check-ins, "
                   f"{cur.get('staff_trivia_rounds', 0)} trivia rounds.",
-              "", "Not measured yet: app opens and time in the app. The app has no analytics, so 'active users' "
-                  "means people who checked in, played, or suggested an update."]
+              "", "'Active users' means people who checked in, played, or suggested an update. App use counts "
+                  "every device that opened the app (signed in or not) and started on Dec 14, 2026; a session "
+                  "ends after 30 minutes away."]
     return title, "\n".join(lines)
 
 
