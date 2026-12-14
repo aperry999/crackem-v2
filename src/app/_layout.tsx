@@ -39,6 +39,9 @@ export default function RootLayout() {
         <Stack.Screen name="trivia" options={{ gestureEnabled: false }} />
         <Stack.Screen name="trivia-board" />
         <Stack.Screen name="crackit" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="dontcrack" />
+        <Stack.Screen name="dc-admin" />
+        <Stack.Screen name="dc-pool" />
       </Stack>
       <SplashOverlay />
     </ThemeProvider>

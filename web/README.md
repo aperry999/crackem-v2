@@ -5,6 +5,8 @@
   the link is the only thing that grants anything.
 - `tv/?v=<venue id>` — Anytime Trivia board for a taproom TV (public RPC `trivia_tv`, refreshes
   every minute, QR to `get/`).
+- `dc/?code=<room code>` — Don't Crack game night TV (public RPC `dc_tv`, polls every 2 s, calls
+  `dc_advance` when its countdown ends so a night keeps moving with every phone closed).
 - `get/` — sends phones to the App Store or Google Play.
 
 Deploy: `npx wrangler pages deploy web --project-name crackem-support --branch main`

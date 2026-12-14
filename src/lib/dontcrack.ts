@@ -1,0 +1,263 @@
+// Don't Crack: a live bluffing game night at one brewery. The server runs the night; this file
+// reads it and keeps the screen in step.
+//
+// The clock is the night's phase_ends_at. Each phone counts down against the server's time (the
+// state carries server_now, so a phone with a wrong clock still counts right) and calls dc_advance
+// at zero; the server moves the night once however many phones call. Changes arrive on the
+// night's private Realtime channel; if nothing has arrived for 10 seconds we read dc_state anyway.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+
+import { supabase } from '@/lib/supabase';
+
+function unwrap<T>({ data, error }: { data: T | null; error: { message: string } | null }): T {
+  if (error) throw new Error(error.message);
+  return data as T;
+}
+
+export type DcOption = { id: string; text: string };
+export type DcRevealItem = { id: string; text: string; kind: 'player' | 'house' | 'truth'; authors: string[]; fooled: string[] };
+export type DcBoardRow = { rank: number; name: string; score: number; place: number | null; me: boolean };
+export type DcPrompt = { id: number; text: string };
+export type DcState = {
+  night_id: number; venue_id: string; venue: string; starts_at: string; mode: 'family' | 'after_dark';
+  status: 'scheduled' | 'lobby' | 'live' | 'paused' | 'finished' | 'cancelled';
+  phase: 'lobby' | 'write' | 'vote' | 'reveal' | 'break' | 'final';
+  round: number; q: number; ends_at: string | null; paused_remaining_ms: number | null; server_now: string;
+  room_code: string | null; players: number; joined: boolean; staff: boolean; tv_url: string;
+  checkin: { id: number; status: 'pending' | 'confirmed'; ready_at: string } | null;
+  me: null | {
+    score: number; place: number | null; eligible: boolean | null; name: string; prompt_id: number | null;
+    prompt_answer: string | null; active: boolean; subject: boolean;
+  };
+  question?: { id: number; text: string; multiplier: number; about: string | null };
+  my_fake?: string | null; done?: number; of?: number;
+  options?: DcOption[]; my_vote?: string | null;
+  reveal?: DcRevealItem[]; my_points?: number | null;
+  leaderboard?: DcBoardRow[];
+  promo?: string | null; optins?: number; optin_goal?: number; prompts?: DcPrompt[] | null;
+  winner?: string | null; title?: string | null; top?: { place: number; name: string; score: number }[];
+  best_lie?: { text: string; fooled: number } | null; badge_earned?: boolean | null;
+};
+export type DcVenueNight = { id: number; starts_at: string; status: DcState['status']; mode: DcState['mode']; joined: boolean; players: number };
+
+export async function dcVenueNights(venueId: string) {
+  return (unwrap(await supabase.rpc('dc_venue_nights', { p_venue: venueId })) ?? []) as DcVenueNight[];
+}
+export async function dcMyNight() {
+  return unwrap(await supabase.rpc('dc_my_night')) as number | null;
+}
+export async function dcState(night: number) {
+  return unwrap(await supabase.rpc('dc_state', { p_night: night })) as DcState | null;
+}
+export async function dcJoin(night: number, at: { lat: number; lon: number; mocked?: boolean } | null, roomCode: string | null) {
+  return unwrap(await supabase.rpc('dc_join', {
+    p_night: night, p_lat: at?.lat ?? null, p_lon: at?.lon ?? null, p_room_code: roomCode, p_mocked: at?.mocked ?? false,
+  })) as
+    { ok: boolean; reason?: string; opens_at?: string };
+}
+export async function dcSetPrompt(night: number, prompt: number | null, answer: string | null) {
+  return unwrap(await supabase.rpc('dc_set_prompt', { p_night: night, p_prompt: prompt, p_answer: answer })) as { ok: boolean; reason?: string };
+}
+export async function dcSubmitFake(nq: number, text: string) {
+  return unwrap(await supabase.rpc('dc_submit_fake', { p_nq: nq, p_text: text })) as { ok: boolean; reason?: string; text?: string };
+}
+export async function dcVote(nq: number, option: string) {
+  return unwrap(await supabase.rpc('dc_vote', { p_nq: nq, p_option: option })) as { ok: boolean; reason?: string };
+}
+export async function dcAdvance(night: number) {
+  return unwrap(await supabase.rpc('dc_advance', { p_night: night })) as string;
+}
+
+/** Why a fake or prompt answer was refused, in words for the player. */
+export const DC_REASON: Record<string, string> = {
+  too_close: 'That’s the real answer (or too close to it). Write a fake one.',
+  blocked: 'Let’s keep it friendly. Try different words.',
+  empty: 'Type an answer first.',
+  too_long: 'Keep it under 60 characters.',
+  closed: 'Time’s up for this one.',
+  about_you: 'This one’s about you. Sit back and watch.',
+  next_question: 'You joined mid-question. You’re in from the next one.',
+  not_an_option: 'That option isn’t on your screen any more.',
+  too_far: 'You’re not at the brewery. Ask staff for the room code on the TV.',
+  bad_code: 'That room code doesn’t match. Check the TV.',
+  in_other_night: 'You’re already in another game night.',
+  not_open: 'The lobby isn’t open yet.',
+  over: 'This game night is over.',
+  not_found: 'This game night isn’t available.',
+  signed_out: 'Sign in on the You tab to play.',
+  too_late: 'Round 3 has started, so prompts are closed.',
+};
+
+/** Live state for one night: realtime first, a read every 10 s if the channel goes quiet, and a
+ * dc_advance call when the countdown reaches zero. `left` is seconds left in the phase. */
+export function useNight(night: number | null) {
+  const [st, setSt] = useState<DcState | null | undefined>(undefined);
+  const [left, setLeft] = useState(0);
+  const offset = useRef(0);          // server time minus phone time, ms
+  const lastMsg = useRef(0);
+  const advancing = useRef<string | null>(null);
+  const stRef = useRef<DcState | null | undefined>(undefined);
+
+  const load = useCallback(async () => {
+    if (!night) return;
+    try {
+      const s = await dcState(night);
+      if (s) offset.current = new Date(s.server_now).getTime() - Date.now();
+      stRef.current = s;
+      setSt(s);
+    } catch { /* keep what's on screen; the next tick tries again */ }
+  }, [night]);
+
+  // Realtime channel, private to this night's players. Re-subscribe when joining changes access.
+  const joined = st?.joined ?? false;
+  useEffect(() => {
+    if (!night) return;
+    let ch: ReturnType<typeof supabase.channel> | null = null;
+    let gone = false;
+    (async () => {
+      await supabase.realtime.setAuth();
+      if (gone) return;
+      ch = supabase.channel(`dc_night:${night}`, { config: { private: true } })
+        .on('broadcast', { event: '*' }, (msg) => {
+          lastMsg.current = Date.now();
+          const p = msg.payload as { event?: string; done?: number; of?: number };
+          if (msg.event === 'progress' && stRef.current) {
+            setSt({ ...stRef.current, done: p.done, of: p.of });
+          } else {
+            load();
+          }
+        })
+        .subscribe();
+    })();
+    return () => { gone = true; if (ch) supabase.removeChannel(ch); };
+  }, [night, joined, load]);
+
+  // First read, and back to the right screen whenever the app returns to the foreground.
+  useEffect(() => {
+    Promise.resolve().then(load);
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') load(); });
+    return () => sub.remove();
+  }, [load]);
+
+  // Countdown, advance at zero, and the 10 s fallback read.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const s = stRef.current;
+      if (!s || !night) return;
+      if (Date.now() - lastMsg.current > 10000) { lastMsg.current = Date.now(); load(); }
+      if (!s.ends_at || s.status === 'paused') { setLeft(s.paused_remaining_ms ? Math.ceil(s.paused_remaining_ms / 1000) : 0); return; }
+      const ms = new Date(s.ends_at).getTime() - (Date.now() + offset.current);
+      setLeft(Math.max(0, Math.ceil(ms / 1000)));
+      const key = `${s.phase}/${s.round}/${s.q}/${s.ends_at}`;
+      if (ms <= 0 && advancing.current !== key && ['scheduled', 'lobby', 'live'].includes(s.status)) {
+        advancing.current = key;
+        // A small random delay so a full room doesn't all call in the same millisecond.
+        setTimeout(() => { dcAdvance(night).catch(() => {}).finally(load); }, Math.random() * 600);
+      }
+    }, 250);
+    return () => clearInterval(t);
+  }, [night, load]);
+
+  return { st, left, reload: load };
+}
+
+// Staff -----------------------------------------------------------------------------------------
+export type DcAdminNight = {
+  id: number; venue: string; venue_id: string; market_id: string; market: string; starts_at: string; tz: string;
+  status: DcState['status']; phase: DcState['phase']; round: number; q: number; ends_at: string | null; room_code: string;
+  mode: DcState['mode']; problem: string | null; no_charge: boolean; players: number; bill_cents: number | null;
+};
+export type DcQuestion = {
+  id: number; kind: 'general' | 'local' | 'brewery'; venue_id: string | null; venue: string | null; market_id: string | null;
+  question: string; answer: string; house_lies: string[]; source_url: string | null; family_safe: boolean;
+  status: 'draft' | 'approved' | 'rejected' | 'retired'; used: number;
+};
+export async function dcAdminNights(market: string | null = null, status: string | null = null) {
+  return unwrap(await supabase.rpc('dc_admin_nights', { p_market: market, p_status: status })) as DcAdminNight[];
+}
+export async function dcAdminNight(id: number) {
+  return unwrap(await supabase.rpc('dc_admin_night', { p_night: id })) as {
+    night: { id: number; status: string; phase: string; round_no: number; q_no: number; room_code: string; problem: string | null; starts_at: string };
+    venue: string; tv_url: string;
+    players: { name: string; score: number; fooled: number; method: string; staff: boolean; eligible: boolean | null; place: number | null; opted_in: boolean; checked_in: boolean }[];
+    question: { text: string; truth: string; round: number; q: number } | null;
+    fakes: { id: string; text: string; kind: string; by: string | null; hidden: boolean; merged: boolean }[];
+    bill: { player_count: number; amount_cents: number; no_charge: boolean } | null;
+  } | null;
+}
+export async function dcSchedule(venues: string[], localStart: string, mode: string, promo: string, noCharge: boolean) {
+  return unwrap(await supabase.rpc('dc_schedule_night', {
+    p_venues: venues, p_local_start: localStart, p_mode: mode, p_promo: promo, p_no_charge: noCharge,
+  })) as { ok: boolean; ids: number[] };
+}
+export async function dcStaff(fn: 'dc_cancel_night' | 'dc_start_now' | 'dc_pause' | 'dc_resume', night: number) {
+  return unwrap(await supabase.rpc(fn, { p_night: night })) as { ok: boolean; reason?: string; need?: number };
+}
+export async function dcHideFake(id: string) {
+  return unwrap(await supabase.rpc('dc_hide_fake', { p_fake: id })) as { ok: boolean; reason?: string };
+}
+export async function dcAdminQuestions(status: string | null = null) {
+  return unwrap(await supabase.rpc('dc_admin_questions', { p_status: status, p_kind: null })) as {
+    questions: DcQuestion[]; counts: { kind: string; venue: string | null; market: string | null; approved: number; draft: number }[];
+  };
+}
+export async function dcSaveQuestion(q: Partial<DcQuestion>) {
+  return unwrap(await supabase.rpc('dc_admin_save_question', { p: q })) as number;
+}
+export async function dcImportQuestions(rows: Partial<DcQuestion>[]) {
+  return unwrap(await supabase.rpc('dc_admin_import_questions', { p_rows: rows })) as { imported: number; failed: { question: string; error: string }[] };
+}
+export async function dcSetQuestionStatus(id: number, status: DcQuestion['status']) {
+  unwrap(await supabase.rpc('dc_admin_set_question_status', { p_id: id, p_status: status }));
+}
+export async function dcAdminLists() {
+  return unwrap(await supabase.rpc('dc_admin_lists')) as {
+    prompts: { id: number; prompt: string; house_lies: string[]; active: boolean }[];
+    words: { word: string; list: 'always' | 'family' }[];
+    settings: { key: string; value: string }[];
+  };
+}
+export async function dcSavePrompt(id: number | null, prompt: string, lies: string[], active: boolean) {
+  return unwrap(await supabase.rpc('dc_admin_save_prompt', { p_id: id, p_prompt: prompt, p_lies: lies, p_active: active })) as number;
+}
+export async function dcSetWord(word: string, list: 'always' | 'family', on: boolean) {
+  unwrap(await supabase.rpc('dc_admin_set_word', { p_word: word, p_list: list, p_on: on }));
+}
+export async function dcSetSetting(key: string, value: string) {
+  unwrap(await supabase.rpc('dc_admin_set_setting', { p_key: key, p_value: value }));
+}
+
+/** CSV with a header row: question, answer, lie1, lie2, lie3, kind, venue_id, market_id, source_url, family_safe.
+ * Handles quoted fields with commas and doubled quotes. */
+export function parseQuestionCsv(text: string): Partial<DcQuestion>[] {
+  const rows: string[][] = [];
+  let row: string[] = []; let cell = ''; let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ',' || c === '\t') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); cell = ''; if (row.some((x) => x.trim())) rows.push(row); row = [];
+    } else cell += c;
+  }
+  row.push(cell); if (row.some((x) => x.trim())) rows.push(row);
+  if (!rows.length) return [];
+  const head = rows[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+  const col = (r: string[], ...names: string[]) => {
+    for (const n of names) { const i = head.indexOf(n); if (i >= 0) return (r[i] ?? '').trim(); }
+    return '';
+  };
+  return rows.slice(1).map((r) => ({
+    question: col(r, 'question'), answer: col(r, 'answer'),
+    house_lies: [col(r, 'lie1', 'house_lie_1', 'lie_1'), col(r, 'lie2', 'house_lie_2', 'lie_2'), col(r, 'lie3', 'house_lie_3', 'lie_3')].filter(Boolean),
+    kind: (col(r, 'kind') || 'general') as DcQuestion['kind'],
+    venue_id: col(r, 'venue_id', 'venue') || null, market_id: col(r, 'market_id', 'market') || null,
+    source_url: col(r, 'source_url', 'source') || null,
+    family_safe: !/^(n|no|false|0)$/i.test(col(r, 'family_safe', 'family')),
+    status: 'draft' as const,
+  })).filter((x) => x.question && x.answer);
+}

@@ -1,0 +1,219 @@
+// Staff: Don't Crack game nights. Live board across cities (filter by city and status), schedule
+// nights at one or more breweries in one step, and run a night: start, pause, resume, cancel,
+// hide a fake. History shows player counts, bills and places. Admin-only in the pilot.
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
+import { searchVenues, type SearchHit } from '@/lib/api';
+import {
+  dcAdminNight, dcAdminNights, dcHideFake, dcSchedule, dcStaff, type DcAdminNight,
+} from '@/lib/dontcrack';
+import { useTheme } from '@/hooks/use-theme';
+
+const STATUSES = ['scheduled', 'lobby', 'live', 'paused', 'finished', 'cancelled'] as const;
+
+function localTime(iso: string, tz: string) {
+  return new Date(iso).toLocaleString(undefined, { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+export default function DcAdmin() {
+  const { night } = useLocalSearchParams<{ night?: string }>();
+  const [open, setOpen] = useState<number | null>(night ? Number(night) : null);
+  return (
+    <Screen tabs={false}>
+      <View style={{ gap: 4 }}>
+        <Eyebrow>STAFF · DON’T CRACK</Eyebrow>
+        <Title>Game nights</Title>
+      </View>
+      {open ? <NightControl id={open} onBack={() => setOpen(null)} /> : <Board onOpen={setOpen} />}
+    </Screen>
+  );
+}
+
+function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress}
+      style={{ minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 18, borderWidth: 1,
+        borderColor: on ? theme.amber : theme.line, backgroundColor: on ? theme.amber : 'transparent' }}>
+      <ThemedText type="small" style={on ? { color: '#1f1a14', fontWeight: 700 } : undefined}>{label}</ThemedText>
+    </Pressable>
+  );
+}
+
+function Board({ onOpen }: { onOpen: (id: number) => void }) {
+  const [rows, setRows] = useState<DcAdminNight[] | null>(null);
+  const [market, setMarket] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [scheduling, setScheduling] = useState(false);
+  const load = useCallback(() => { dcAdminNights(null, null).then(setRows).catch(() => setRows([])); }, []);
+  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
+  const markets = [...new Map((rows ?? []).map((r) => [r.market_id, r.market])).entries()];
+  const shown = (rows ?? []).filter((r) => (!market || r.market_id === market) && (!status || r.status === status));
+  const history = shown.filter((r) => r.status === 'finished' || r.status === 'cancelled');
+  const current = shown.filter((r) => r.status !== 'finished' && r.status !== 'cancelled');
+  return (
+    <View style={{ gap: 12 }}>
+      <Button label={scheduling ? 'Close' : 'Schedule a night'} kind={scheduling ? 'quiet' : 'primary'} onPress={() => setScheduling(!scheduling)} />
+      {scheduling && <Schedule onDone={() => { setScheduling(false); load(); }} />}
+      <Button kind="quiet" label="Questions, prompts, words and settings ›" onPress={() => router.push('/dc-pool')} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <Chip label="All cities" on={!market} onPress={() => setMarket(null)} />
+        {markets.map(([id, name]) => <Chip key={id} label={name} on={market === id} onPress={() => setMarket(id)} />)}
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <Chip label="Any status" on={!status} onPress={() => setStatus(null)} />
+        {STATUSES.map((s) => <Chip key={s} label={s} on={status === s} onPress={() => setStatus(s)} />)}
+      </View>
+      {rows === null ? <ThemedText>Loading…</ThemedText> : null}
+      {current.length > 0 && <Heading>Now and upcoming</Heading>}
+      {current.map((r) => <NightRow key={r.id} r={r} onPress={() => onOpen(r.id)} />)}
+      {history.length > 0 && <Heading>History</Heading>}
+      {history.map((r) => <NightRow key={r.id} r={r} onPress={() => onOpen(r.id)} />)}
+      {rows && !shown.length && <ThemedText themeColor="textSecondary">No nights match.</ThemedText>}
+    </View>
+  );
+}
+
+function NightRow({ r, onPress }: { r: DcAdminNight; onPress: () => void }) {
+  const live = r.status === 'live' || r.status === 'paused';
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress}>
+      <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}>
+        <ThemedText style={{ fontWeight: 800 }}>{r.venue} · {r.market}</ThemedText>
+        <ThemedText type="small">{localTime(r.starts_at, r.tz)} · {r.mode === 'family' ? 'Family' : 'After Dark'} · code {r.room_code}</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          {r.status}{live ? ` · round ${r.round} q${r.q} · ${r.phase}` : ''} · {r.players} {r.players === 1 ? 'player' : 'players'}
+          {r.bill_cents != null ? ` · bill $${(r.bill_cents / 100).toFixed(2)}` : ''}{r.no_charge ? ' · no charge' : ''}
+        </ThemedText>
+        {r.problem && <ThemedText type="small" themeColor="brand">{r.problem}</ThemedText>}
+      </Card>
+    </Pressable>
+  );
+}
+
+function Schedule({ onDone }: { onDone: () => void }) {
+  const theme = useTheme();
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [picked, setPicked] = useState<SearchHit[]>([]);
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('19:30');
+  const [mode, setMode] = useState<'family' | 'after_dark'>('family');
+  const [promo, setPromo] = useState('');
+  const [noCharge, setNoCharge] = useState(true);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (q.trim().length < 2) return;
+    const t = setTimeout(() => { searchVenues(q.trim()).then((h) => setHits(h.slice(0, 8))).catch(() => {}); }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, fontSize: 16, color: theme.text, backgroundColor: theme.background };
+  const ok = picked.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{1,2}:\d{2}$/.test(time);
+  async function save() {
+    setBusy(true);
+    try {
+      const r = await dcSchedule(picked.map((p) => p.venue_id), `${date} ${time}`, mode, promo, noCharge);
+      Alert.alert('Scheduled', `${r.ids.length} ${r.ids.length === 1 ? 'night' : 'nights'} added. Each brewery’s own time zone is used.`);
+      onDone();
+    } catch (e) { Alert.alert('Couldn’t schedule', e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  return (
+    <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+      <ThemedText type="smallBold" nativeID="lbl-v">Breweries (one night at each)</ThemedText>
+      <TextInput accessibilityLabelledBy="lbl-v" style={input} value={q} onChangeText={setQ} placeholder="Search by name" placeholderTextColor={theme.textSecondary} />
+      {(q.trim().length >= 2 ? hits : []).filter((h) => !picked.some((p) => p.venue_id === h.venue_id)).map((h) => (
+        <Pressable key={h.venue_id} accessibilityRole="button" onPress={() => { setPicked([...picked, h]); setQ(''); }} style={{ minHeight: 40, justifyContent: 'center' }}>
+          <ThemedText>+ {h.name}{h.town ? `, ${h.town}` : ''}</ThemedText>
+        </Pressable>
+      ))}
+      {picked.map((p) => (
+        <Pressable key={p.venue_id} accessibilityRole="button" accessibilityLabel={`Remove ${p.name}`} onPress={() => setPicked(picked.filter((x) => x !== p))} style={{ minHeight: 36, justifyContent: 'center' }}>
+          <ThemedText style={{ fontWeight: 700 }}>✓ {p.name}{p.town ? `, ${p.town}` : ''}  ✕</ThemedText>
+        </Pressable>
+      ))}
+      <ThemedText type="smallBold" nativeID="lbl-d">Date and start time (each brewery’s local time)</ThemedText>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TextInput accessibilityLabelledBy="lbl-d" style={[input, { flex: 2 }]} value={date} onChangeText={setDate} placeholder="2027-01-14" placeholderTextColor={theme.textSecondary} />
+        <TextInput accessibilityLabel="Start time" style={[input, { flex: 1 }]} value={time} onChangeText={setTime} placeholder="19:30" placeholderTextColor={theme.textSecondary} />
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        <Chip label="Family" on={mode === 'family'} onPress={() => setMode('family')} />
+        <Chip label="After Dark" on={mode === 'after_dark'} onPress={() => setMode('after_dark')} />
+      </View>
+      <ThemedText type="smallBold" nativeID="lbl-p">Brewery promo (shown in the lobby and breaks)</ThemedText>
+      <TextInput accessibilityLabelledBy="lbl-p" style={input} value={promo} onChangeText={setPromo} multiline placeholder="e.g. $5 pints of the IPA until 9" placeholderTextColor={theme.textSecondary} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
+        <ThemedText nativeID="lbl-nc">No charge for this night</ThemedText>
+        <Switch accessibilityLabelledBy="lbl-nc" value={noCharge} onValueChange={setNoCharge} trackColor={{ true: theme.amber }} />
+      </View>
+      <Button label={busy ? 'Saving…' : 'Schedule'} disabled={!ok || busy} onPress={save} />
+    </Card>
+  );
+}
+
+function NightControl({ id, onBack }: { id: number; onBack: () => void }) {
+  const [d, setD] = useState<Awaited<ReturnType<typeof dcAdminNight>> | undefined>(undefined);
+  const load = useCallback(() => { dcAdminNight(id).then(setD).catch(() => setD(null)); }, [id]);
+  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, [load]);
+  async function act(fn: 'dc_cancel_night' | 'dc_start_now' | 'dc_pause' | 'dc_resume') {
+    try {
+      const r = await dcStaff(fn, id);
+      if (!r.ok) Alert.alert('Not done', r.reason === 'not_enough_players' ? `Needs at least ${r.need} players.` : `The night is ${r.reason}.`);
+      load();
+    } catch (e) { Alert.alert('Couldn’t do that', e instanceof Error ? e.message : String(e)); }
+  }
+  if (d === undefined) return <ThemedText>Loading…</ThemedText>;
+  if (d === null) return <><ThemedText>Not found.</ThemedText><Button kind="quiet" label="Back" onPress={onBack} /></>;
+  const n = d.night;
+  return (
+    <View style={{ gap: 12 }}>
+      <Button kind="quiet" label="‹ All nights" onPress={onBack} />
+      <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+        <ThemedText style={{ fontWeight: 800, fontSize: 18 }}>{d.venue}</ThemedText>
+        <ThemedText>{n.status} · {n.phase}{n.round_no ? ` · round ${n.round_no} q${n.q_no}` : ''} · code {n.room_code}</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">TV: {d.tv_url}</ThemedText>
+        {n.problem && <ThemedText themeColor="brand">{n.problem}</ThemedText>}
+      </Card>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {(n.status === 'scheduled' || n.status === 'lobby') && <Chip label="Start now" on={false} onPress={() => act('dc_start_now')} />}
+        {n.status === 'live' && <Chip label="Pause" on={false} onPress={() => act('dc_pause')} />}
+        {n.status === 'paused' && <Chip label="Resume" on={false} onPress={() => act('dc_resume')} />}
+        {!['finished', 'cancelled'].includes(n.status) && (
+          <Chip label="Cancel night" on={false} onPress={() => Alert.alert('Cancel this night?', 'Players see it’s cancelled and the event listing comes down.', [
+            { text: 'Keep it', style: 'cancel' }, { text: 'Cancel night', style: 'destructive', onPress: () => act('dc_cancel_night') }])} />
+        )}
+        <Chip label="Open game screen" on={false} onPress={() => router.push({ pathname: '/dontcrack', params: { night: String(id) } })} />
+      </View>
+      {d.question && (
+        <>
+          <Heading>Current question</Heading>
+          <ThemedText>{d.question.text}</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">Truth: {d.question.truth}</ThemedText>
+          {d.fakes.filter((f) => f.kind !== 'truth').map((f) => (
+            <View key={f.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
+              <ThemedText style={{ flex: 1, textDecorationLine: f.hidden ? 'line-through' : 'none' }}>
+                {f.text} <ThemedText type="small" themeColor="textSecondary">{f.kind === 'house' ? '(house lie)' : `by ${f.by}`}{f.merged ? ' (merged)' : ''}</ThemedText>
+              </ThemedText>
+              {!f.hidden && f.kind === 'player' && <Chip label="Hide" on={false} onPress={() => dcHideFake(f.id).then(load)} />}
+            </View>
+          ))}
+        </>
+      )}
+      <Heading>Players ({d.players.length})</Heading>
+      {d.players.map((p, i) => (
+        <ThemedText key={i} type="small">
+          {p.place ? `#${p.place} ` : ''}{p.name} · {p.score.toLocaleString()}{p.staff ? ' · staff' : ''}{p.opted_in ? ' · round 3 prompt' : ''}
+          {' · '}{p.method === 'room_code' ? 'code' : 'location'}{p.checked_in ? ' · checked in' : ' · not checked in'}
+        </ThemedText>
+      ))}
+      {d.bill && (
+        <ThemedText>Bill: {d.bill.player_count} players · ${(d.bill.amount_cents / 100).toFixed(2)}{d.bill.no_charge ? ' (no charge)' : ''} · recorded, not charged</ThemedText>
+      )}
+    </View>
+  );
+}

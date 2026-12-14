@@ -1,0 +1,624 @@
+#!/usr/bin/env python3
+"""Don't Crack acceptance run: simulated nights against a scratch database.
+
+Needs a scratch Postgres with every migration applied, auth.uid() stubbed to read the test.uid
+setting, and a stub realtime schema (realtime.send writes to realtime.messages). Never run it
+against the live project: it creates fake users, breweries and nights.
+
+    pip install psycopg2-binary
+    python3 supabase/tests/dont_crack_sim.py "dbname=dc user=postgres"
+
+The game clock is simulated with the dc.now setting (ignored for app requests), so a full night
+runs in seconds. Every check prints PASS or FAIL; the exit code is the number of failures.
+"""
+import json
+import random
+import sys
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import psycopg2
+
+DSN = sys.argv[1] if len(sys.argv) > 1 else "dbname=dc user=postgres"
+random.seed(7)
+FAILS = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS  " if ok else "FAIL  ") + name + (f"  ({detail})" if detail and not ok else ""))
+    if not ok:
+        FAILS.append(name)
+
+
+class DB:
+    def __init__(self):
+        self.c = psycopg2.connect(DSN)
+        self.c.autocommit = True
+        self.now = None
+
+    def q(self, sql, args=(), uid=None, one=False):
+        cur = self.c.cursor()
+        cur.execute("select set_config('test.uid', %s, false), set_config('dc.now', %s, false)",
+                    (str(uid) if uid else "", self.now.isoformat() if self.now else ""))
+        cur.execute(sql, args)
+        rows = cur.fetchall() if cur.description else []
+        return (rows[0][0] if rows else None) if one else rows
+
+    def v(self, sql, args=(), uid=None):
+        return self.q(sql, args, uid, one=True)
+
+
+db = DB()
+REAL_NOW = db.v("select date_trunc('minute', now())")
+db.now = REAL_NOW + timedelta(minutes=1)
+TAG = uuid.uuid4().hex[:6]
+
+MARKETS = [("dcsim_orl", "America/New_York", -81.38, 28.54), ("dcsim_clt", "America/New_York", -80.84, 35.23),
+           ("dcsim_den", "America/Denver", -104.99, 39.74)]
+for mid, tz, lon, lat in MARKETS:
+    db.q("insert into markets (id, name, center, tz) values (%s, %s, st_setsrid(st_makepoint(%s,%s),4326)::geography, %s) "
+         "on conflict (id) do nothing", (mid, mid, lon, lat, tz))
+# Defaults from the migration (a failed earlier run may have left changed values behind).
+for k, v_ in (("dc_write_secs", 45), ("dc_vote_secs", 30), ("dc_reveal_secs", 45), ("dc_break_secs", 600), ("dc_pts_truth", 1000),
+              ("dc_pts_fooled", 500), ("dc_rate_cents", 500), ("dc_free_under", 4), ("dc_cap_cents", 3700),
+              ("dc_lobby_open_mins", 60), ("dc_min_players", 3), ("dc_cancel_after_mins", 30)):
+    db.q("insert into app_config (key, value) values (%s, %s) on conflict (key) do update set value = excluded.value", (k, str(v_)))
+
+venue_n = [0]
+
+
+def make_venue(market):
+    venue_n[0] += 1
+    m = [x for x in MARKETS if x[0] == market][0]
+    vid = f"dcsim-{TAG}-{venue_n[0]}"
+    lon, lat = m[2] + venue_n[0] * 0.01, m[3]
+    db.q("insert into venues (id, market_id, name, status, location) values (%s,%s,%s,'active', st_setsrid(st_makepoint(%s,%s),4326)::geography)",
+         (vid, market, f"Sim Brewing {venue_n[0]}", lon, lat))
+    return vid, lat, lon
+
+
+def make_users(n, prefix="p"):
+    ids = []
+    for i in range(n):
+        u = str(uuid.uuid4())
+        db.q("insert into auth.users (id, email) values (%s, %s)", (u, f"{prefix}{i}-{TAG}@sim"))
+        db.q("insert into profiles (id, trivia_name) values (%s, %s) on conflict (id) do update set trivia_name = excluded.trivia_name",
+             (u, f"{prefix.upper()}{i} Sim"))
+        ids.append(u)
+    return ids
+
+
+def confirm_checkin(u, vid):
+    # Confirmed at the simulated time, so it falls on the night's local date.
+    db.q("insert into checkins (user_id, venue_id, status, created_at, confirmed_at, dwell_from) values (%s,%s,'confirmed', %s, %s, %s)",
+         (u, vid, db.now, db.now, db.now))
+
+
+ADMIN = make_users(1, "admin")[0]
+db.q("insert into admins (user_id) values (%s) on conflict do nothing", (ADMIN,))
+
+# Question pool: plenty of general questions, plus local and brewery ones made per venue.
+def add_q(kind, n, venue=None, market=None, family=True):
+    for i in range(n):
+        db.q("insert into dc_questions (kind, venue_id, market_id, question, answer, house_lies, status, family_safe) "
+             "values (%s,%s,%s,%s,%s,%s,'approved',%s)",
+             (kind, venue, market, f"[{TAG}] {kind} question {i}?", f"truth {kind} {TAG} {i} zq",
+              [f"house lie a {i}", f"house lie b {i}", f"house lie c {i}"], family))
+
+
+add_q("general", 400)
+for mid, *_ in MARKETS:
+    add_q("local", 20, market=mid)
+
+
+def schedule(vid, mode="family", no_charge=False, start=None):
+    start = start or db.now + timedelta(minutes=10)
+    tz = db.v("select venue_tz(%s)", (vid,))
+    local = db.v("select (%s::timestamptz at time zone %s)::timestamp", (start, tz))
+    r = db.v("select dc_schedule_night(array[%s], %s, %s, null, %s)", (vid, local, mode, no_charge), uid=ADMIN)
+    return r["ids"][0]
+
+
+def night(nid):
+    cur = db.c.cursor()
+    cur.execute("select row_to_json(n) from dc_nights n where id = %s", (nid,))
+    return cur.fetchone()[0]
+
+
+def advance(nid):
+    return db.v("select dc_advance(%s)", (nid,))
+
+
+def to_dt(s):
+    return datetime.fromisoformat(s) if isinstance(s, str) else s
+
+
+def join(nid, users, lat, lon):
+    out = []
+    for u in users:
+        out.append(db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=u))
+    return out
+
+
+def state(nid, u):
+    return db.v("select dc_state(%s)", (nid,), uid=u)
+
+
+def jump_to_end(nid):
+    n = night(nid)
+    db.now = max(db.now, to_dt(n["phase_ends_at"]))
+    return advance(nid)
+
+
+def run_night(nid, players, write_skip=1, log=None, on_phase=None):
+    """Drive a night to the end. In each write phase every player but `write_skip` of them writes a
+    fake (so the phase runs its full time), everyone votes. Records phase lengths in log."""
+    while True:
+        n = night(nid)
+        if n["status"] in ("finished", "cancelled"):
+            return n
+        if n["status"] == "paused":
+            return n
+        ends = to_dt(n["phase_ends_at"])
+        if on_phase:
+            on_phase(n)
+        if n["phase"] == "write" and n["status"] == "live":
+            nq = n["current_nq_id"]
+            active = [r[0] for r in db.q("select u::text from dc_active(%s) u", (nq,))]
+            writers = active[:max(0, len(active) - write_skip)]
+            for u in writers:
+                r = db.v("select dc_submit_fake(%s,%s)", (nq, f"fake {u[:8]} {random.randint(0, 10**9)}"), uid=u)
+                assert r["ok"], r
+        if n["phase"] == "vote" and n["status"] == "live":
+            nq = n["current_nq_id"]
+            sets = db.q("select user_id::text, options from dc_vote_sets where nq_id = %s", (nq,))
+            for u, opts in sets[:max(0, len(sets) - write_skip)]:
+                o = opts[random.randrange(len(opts))] if isinstance(opts, list) else None
+                if o is None:
+                    o = db.v("select options[1]::text from dc_vote_sets where nq_id=%s and user_id=%s", (nq, u))
+                r = db.v("select dc_vote(%s,%s)", (nq, o), uid=u)
+                assert r["ok"], r
+        before = (n["phase"], n["round_no"], n["q_no"])
+        start = db.now
+        n2 = night(nid)
+        ends = to_dt(n2["phase_ends_at"])
+        db.now = max(db.now, ends)
+        res = advance(nid)
+        if log is not None and before[0] != "lobby":
+            log.append((before, (ends - log_start.get(nid, start)).total_seconds()))
+        log_start[nid] = db.now
+
+
+log_start = {}
+
+
+def expected_len(phase):
+    return {"write": 45, "vote": 30, "reveal": 45, "break": 600}[phase]
+
+
+# ---------------------------------------------------------------------------------------------
+print("== Full nights with 3, 8 and 40 players")
+for size in (3, 8, 40):
+    vid, lat, lon = make_venue("dcsim_orl")
+    nid = schedule(vid)
+    users = make_users(size, f"s{size}_")
+    db.now = to_dt(night(nid)["phase_ends_at"])  # lobby opens
+    advance(nid)
+    j = join(nid, users, lat, lon)
+    check(f"{size} players joined", all(x["ok"] for x in j), str(j[:2]))
+    for u in users:
+        confirm_checkin(u, vid)
+    db.now = to_dt(night(nid)["starts_at"])
+    log = []
+    log_start[nid] = db.now
+    advance(nid)  # start
+    n = run_night(nid, users, write_skip=1, log=log)
+    asked = db.v("select count(*) from dc_night_questions where night_id = %s", (nid,))
+    phases = [p for (p, _, _), _ in log]
+    breaks = phases.count("break")
+    bad = [(p, secs) for p, secs in log if abs(secs - expected_len(p[0])) > 0.01]
+    check(f"{size} players: all 15 questions asked", asked == 15, str(asked))
+    check(f"{size} players: two breaks", breaks == 2, str(breaks))
+    check(f"{size} players: every phase ran its set length", not bad, str(bad[:3]))
+    check(f"{size} players: night finished", n["status"] == "finished", n["status"])
+    if size == 3:
+        mins = db.v("""select min(array_length(options,1)) from dc_vote_sets s join dc_night_questions q on q.id=s.nq_id
+                        where q.night_id=%s""", (nid,))
+        check("3 players: every vote screen has at least 4 options", mins is not None and mins >= 4, str(mins))
+    if size == 40:
+        rows = db.q("""select s.nq_id, s.user_id::text, s.options::text[] from dc_vote_sets s join dc_night_questions q on q.id=s.nq_id
+                        where q.night_id=%s""", (nid,))
+        ok6 = ok_truth = ok_own = True
+        spread = 0
+        by_q = {}
+        for nq, u, opts in rows:
+            kinds = db.q("select id::text, kind, user_id::text from dc_fakes where id = any(%s::uuid[])", (opts,))
+            ok6 &= len(opts) == 6
+            ok_truth &= sum(1 for k in kinds if k[1] == "truth") == 1
+            ok_own &= all(k[2] != u for k in kinds)
+            for k in kinds:
+                if k[1] == "player":
+                    by_q.setdefault(nq, {}).setdefault(k[0], 0)
+                    by_q[nq][k[0]] += 1
+        for nq, counts in by_q.items():
+            allp = db.q("select id::text from dc_fakes where nq_id=%s and kind='player' and merged_into is null and not hidden", (nq,))
+            vals = [counts.get(a[0], 0) for a in allp]
+            spread = max(spread, max(vals) - min(vals))
+        check("40 players: each voter sees 6 options", ok6)
+        check("40 players: each set has the truth once", ok_truth)
+        check("40 players: nobody sees their own fake", ok_own)
+        check("40 players: fakes shown a near-equal number of times (spread <= 2)", spread <= 2, f"spread {spread}")
+
+# ---------------------------------------------------------------------------------------------
+print("== Concurrency: 40 players call dc_advance at once")
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+users = make_users(40, "cc")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, users, lat, lon)
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+n = night(nid)
+db.now = to_dt(n["phase_ends_at"])
+results = []
+
+
+def hammer(u):
+    c = psycopg2.connect(DSN)
+    c.autocommit = True
+    cur = c.cursor()
+    cur.execute("select set_config('test.uid', %s, false), set_config('dc.now', %s, false)", (u, db.now.isoformat()))
+    cur.execute("select dc_advance(%s)", (nid,))
+    results.append(cur.fetchone()[0])
+    c.close()
+
+
+ts = [threading.Thread(target=hammer, args=(u,)) for u in users]
+[t.start() for t in ts]
+[t.join() for t in ts]
+n2 = night(nid)
+check("40 simultaneous dc_advance calls move the night once",
+      n2["phase"] == "vote" and results.count("vote") == 1 and db.v("select count(*) from dc_night_questions where night_id=%s", (nid,)) == 1,
+      f"phase {n2['phase']} results {set(results)}")
+
+# ---------------------------------------------------------------------------------------------
+print("== Early end, matching answers, merging, blocked words, reopen")
+vid, lat, lon = make_venue("dcsim_orl")
+nid = schedule(vid)
+users = make_users(4, "e")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, users, lat, lon)
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+n = night(nid)
+nq = n["current_nq_id"]
+db.q("update dc_night_questions set truth_text = 'The Beatles' where id = %s", (nq,))
+r = db.v("select dc_submit_fake(%s, 'beatles!')", (nq,), uid=users[0])
+check("'beatles!' is refused when the answer is 'The Beatles'", r["ok"] is False and r["reason"] == "too_close", str(r))
+r = db.v("select dc_submit_fake(%s, 'Beetles')", (nq,), uid=users[0])
+check("'Beetles' (one letter off) is refused too", r["ok"] is False and r["reason"] == "too_close", str(r))
+r = db.v("select dc_submit_fake(%s, 'what the fuck')", (nq,), uid=users[0])
+check("family list word refused in Family mode", r["ok"] is False and r["reason"] == "blocked", str(r))
+r = db.v("select dc_submit_fake(%s, 'The Rolling Stones')", (nq,), uid=users[0])
+r2 = db.v("select dc_submit_fake(%s, 'rolling stones.')", (nq,), uid=users[1])
+db.v("select dc_submit_fake(%s, 'The Monkees')", (nq,), uid=users[2])
+st = state(nid, users[0])
+check("reopening mid-question returns the write screen with the fake intact",
+      st["phase"] == "write" and st["my_fake"] == "THE ROLLING STONES", str(st.get("my_fake")))
+ends_before = to_dt(night(nid)["phase_ends_at"])
+db.v("select dc_submit_fake(%s, 'The Kinks')", (nq,), uid=users[3])
+ends_after = to_dt(night(nid)["phase_ends_at"])
+check("phase ends early (3 s) once every player has written",
+      abs((ends_after - db.now).total_seconds() - 3) < 0.01 and ends_after < ends_before, f"{ends_after - db.now}")
+db.now = ends_after; advance(nid)
+merged = db.v("select count(*) from dc_fakes where nq_id=%s and merged_into is not null", (nq,))
+check("identical fakes merge into one option", merged == 1, str(merged))
+canon = db.v("select coalesce(merged_into,id)::text from dc_fakes where nq_id=%s and user_id=%s", (nq, users[0]))
+db.v("select dc_vote(%s,%s)", (nq, canon), uid=users[2])
+db.v("select dc_vote(%s,%s)", (nq, canon), uid=users[3])
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+p0 = db.v("select fooled_count from dc_points where nq_id=%s and user_id=%s", (nq, users[0]))
+p1 = db.v("select fooled_count from dc_points where nq_id=%s and user_id=%s", (nq, users[1]))
+check("both authors of a merged fake get credit for everyone fooled", p0 == 2 and p1 == 2, f"{p0},{p1}")
+# After Dark: the family word is allowed, slurs still are not.
+vid2, lat2, lon2 = make_venue("dcsim_orl")
+nid2 = schedule(vid2, mode="after_dark")
+u2 = make_users(3, "ad")
+db.now = to_dt(night(nid2)["phase_ends_at"]); advance(nid2)
+join(nid2, u2, lat2, lon2)
+db.now = max(db.now, to_dt(night(nid2)["starts_at"])); advance(nid2)
+nq2 = night(nid2)["current_nq_id"]
+r = db.v("select dc_submit_fake(%s, 'what the fuck')", (nq2,), uid=u2[0])
+check("family list word allowed in After Dark", r["ok"] is True, str(r))
+r = db.v("select dc_submit_fake(%s, 'retard')", (nq2,), uid=u2[1])
+check("always list word refused in After Dark", r["ok"] is False and r["reason"] == "blocked", str(r))
+
+# ---------------------------------------------------------------------------------------------
+print("== Scoring by hand")
+# 4 players a,b,c,d. a fools b and c; d votes truth; b fools a. Multipliers 1, 2, 3.
+for rnd, mult in ((1, 1), (2, 2), (3, 3)):
+    vid, lat, lon = make_venue("dcsim_den")
+    nid = schedule(vid)
+    a, b, c, d = make_users(4, f"sc{rnd}")
+    db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+    join(nid, [a, b, c, d], lat, lon)
+    db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+    # jump straight to the round under test
+    if rnd > 1:
+        db.q("delete from dc_night_questions where night_id=%s", (nid,))
+        db.q("select dc_open_question(%s,%s,1)", (nid, rnd))
+    nq = night(nid)["current_nq_id"]
+    for u, t in ((a, "alpha lie"), (b, "bravo lie"), (c, "charlie lie"), (d, "delta lie")):
+        db.v("select dc_submit_fake(%s,%s)", (nq, t), uid=u)
+    db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+    fid = {u: db.v("select id::text from dc_fakes where nq_id=%s and user_id=%s", (nq, u)) for u in (a, b)}
+    truth = db.v("select id::text from dc_fakes where nq_id=%s and kind='truth'", (nq,))
+    db.v("select dc_vote(%s,%s)", (nq, fid[a]), uid=b)
+    db.v("select dc_vote(%s,%s)", (nq, fid[a]), uid=c)
+    db.v("select dc_vote(%s,%s)", (nq, truth), uid=d)
+    db.v("select dc_vote(%s,%s)", (nq, fid[b]), uid=a)
+    db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+    pts = {u: db.v("select points from dc_points where nq_id=%s and user_id=%s", (nq, u)) for u in (a, b, c, d)}
+    want = {a: 1000 * mult, b: 500 * mult, c: 0, d: 1000 * mult}
+    check(f"round {rnd} (x{mult}) points match the hand-worked example", pts == want, f"{pts} vs {want}")
+
+# Round 3 subject bonus: subject s; others earn 1500, 0, 3000 (x3) -> bonus = average.
+vid, lat, lon = make_venue("dcsim_den")
+nid = schedule(vid)
+s, a, b, c = make_users(4, "sb")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, [s, a, b, c], lat, lon)
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+pid = db.v("select id from dc_prompts order by sort limit 1")
+db.v("select dc_set_prompt(%s,%s,'Dishwasher')", (nid, pid), uid=s)
+db.q("delete from dc_night_questions where night_id=%s", (nid,))
+db.q("select dc_pick_featured(%s)", (nid,))
+db.q("select dc_open_question(%s,3,1)", (nid,))
+nq = night(nid)["current_nq_id"]
+r = db.v("select dc_submit_fake(%s,'Lifeguard job')", (nq,), uid=s)
+check("the featured player can't write on their own question", r["ok"] is False and r["reason"] == "about_you", str(r))
+for u, t in ((a, "pizza delivery"), (b, "camp counselor"), (c, "dog walker")):
+    db.v("select dc_submit_fake(%s,%s)", (nq, t), uid=u)
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+check("the featured player gets no vote screen", db.v("select count(*) from dc_vote_sets where nq_id=%s and user_id=%s", (nq, s)) == 0)
+truth = db.v("select id::text from dc_fakes where nq_id=%s and kind='truth'", (nq,))
+fa = db.v("select id::text from dc_fakes where nq_id=%s and user_id=%s", (nq, a))
+db.v("select dc_vote(%s,%s)", (nq, truth), uid=a)        # a: 3000
+db.v("select dc_vote(%s,%s)", (nq, fa), uid=b)           # a +1500 -> 4500; b: 0
+db.v("select dc_vote(%s,%s)", (nq, truth), uid=c)        # c: 3000
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+pts = {u: db.v("select points from dc_points where nq_id=%s and user_id=%s", (nq, u)) for u in (s, a, b, c)}
+check("round 3 subject bonus = average of everyone else's points", pts == {s: 2500, a: 4500, b: 0, c: 3000}, str(pts))
+
+# ---------------------------------------------------------------------------------------------
+print("== Pause/resume, hiding a fake, late joiner, round 3 opt-ins, eligibility, staff")
+vid, lat, lon = make_venue("dcsim_orl")
+nid = schedule(vid)
+users = make_users(5, "pz")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, users[:4], lat, lon)
+db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=ADMIN)
+for u in users[:4]:
+    confirm_checkin(u, vid)
+confirm_checkin(ADMIN, vid)
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+db.now += timedelta(seconds=15)
+remaining = (to_dt(night(nid)["phase_ends_at"]) - db.now).total_seconds()
+db.v("select dc_pause(%s)", (nid,), uid=ADMIN)
+db.now += timedelta(minutes=2)
+advance(nid)
+db.v("select dc_resume(%s)", (nid,), uid=ADMIN)
+after = (to_dt(night(nid)["phase_ends_at"]) - db.now).total_seconds()
+check("pause in a write phase, resume 2 minutes later: same time left", abs(after - remaining) < 0.01, f"{remaining} vs {after}")
+nq = night(nid)["current_nq_id"]
+for i, u in enumerate(users[:4]):
+    db.v("select dc_submit_fake(%s,%s)", (nq, f"hide test {i}"), uid=u)
+db.v("select dc_submit_fake(%s,'staff lie')", (nq,), uid=ADMIN)
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+bad = db.v("select id::text from dc_fakes where nq_id=%s and user_id=%s", (nq, users[0]))
+db.v("select dc_vote(%s,%s)", (nq, bad), uid=users[1])
+db.v("select dc_hide_fake(%s)", (bad,), uid=ADMIN)
+opts = [o["id"] for o in state(nid, users[2])["options"]]
+check("a hidden fake disappears from vote screens", bad not in opts)
+check("votes for a hidden fake are dropped", db.v("select count(*) from dc_votes where nq_id=%s and fake_id=%s", (nq, bad)) == 0)
+tv = db.v("select dc_tv(%s)", (night(nid)["room_code"],))
+check("TV shows no fakes during the vote", "reveal" not in tv and "options" not in tv)
+# Late joiner arrives mid-question.
+late = users[4]
+db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=late)
+confirm_checkin(late, vid)
+st = state(nid, late)
+check("late joiner sits out the current question", st["me"]["active"] is False and st["me"]["score"] == 0)
+seen_now = db.v("select count(*) from dc_seen where user_id=%s", (late,))
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+tv = db.v("select dc_tv(%s)", (night(nid)["room_code"],))
+check("hidden fake is not in the reveal (phones and TV)", all(o["id"] != bad for o in tv["reveal"]))
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+st = state(nid, late)
+check("late joiner plays from the next question with 0 points", st["me"]["active"] is True and st["me"]["score"] == 0 and seen_now == 0,
+      str(st["me"]))
+# Two players opt in for round 3.
+pid = db.v("select id from dc_prompts order by sort limit 1")
+db.v("select dc_set_prompt(%s,%s,'Paper route')", (nid, pid), uid=users[1])
+db.v("select dc_set_prompt(%s,%s,'Bagel shop')", (nid, pid), uid=users[2])
+# users[3]'s check-in is only pending at the end.
+db.q("update checkins set status='pending', confirmed_at=null where user_id=%s and venue_id=%s", (users[3], vid))
+db.q("update dc_players set score = 999999 where night_id=%s and user_id=%s", (nid, users[3]))
+n = run_night(nid, users, write_skip=0)
+r3 = db.q("select subject_user_id is not null from dc_night_questions where night_id=%s and round_no=3 order by q_no", (nid,))
+check("round 3 with 2 opted-in players: 2 player questions + 3 general",
+      [x[0] for x in r3] == [True, True, False, False, False], str(r3))
+pl = {r[0]: (r[1], r[2]) for r in db.q("select user_id::text, place, eligible from dc_players where night_id=%s", (nid,))}
+check("pending check-in at the end: on the board, no place", pl[users[3]][0] is None and pl[users[3]][1] is False)
+places = sorted(p for p, e in pl.values() if p)
+check("places pass to the next eligible players", places == list(range(1, len(places) + 1)) and len(places) == 4, str(places))
+check("staff never get a place", pl[ADMIN][0] is None)
+bill = db.v("select player_count from dc_bills where night_id=%s", (nid,))
+check("staff never count toward the bill", bill == 5, str(bill))
+check("a player outside the geofence keeps playing (no location check after joining)", n["status"] == "finished")
+
+# ---------------------------------------------------------------------------------------------
+print("== Room code joins")
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+rc_here, rc_away, rc_bad = make_users(3, "rc")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+code = night(nid)["room_code"]
+r = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, code.lower()), uid=rc_away)   # ~1 km away
+check("room code joins from away, no check-in needed", r["ok"] is True and r["method"] == "room_code", str(r))
+check("  ...and no check-in is started away from the brewery",
+      db.v("select count(*) from checkins where user_id=%s", (rc_away,)) == 0)
+r = db.v("select dc_join(%s,null,null,%s)", (nid, code), uid=rc_here)
+check("room code joins with no location at all", r["ok"] is True, str(r))
+r = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, "ZZZZZ"), uid=rc_bad)
+check("a wrong room code is refused", r["ok"] is False and r["reason"] == "bad_code", str(r))
+r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=rc_bad)
+st_ = state(nid, rc_bad)
+check("joining at the brewery starts the check-in dwell (pending)",
+      r["ok"] is True and st_["checkin"] is not None and st_["checkin"]["status"] == "pending", str(st_.get("checkin")))
+
+# ---------------------------------------------------------------------------------------------
+print("== Bills with test settings")
+
+
+def bill_for(k, no_charge=False):
+    vid, lat, lon = make_venue("dcsim_clt")
+    nid = schedule(vid, no_charge=no_charge)
+    us = make_users(max(k, 3), f"b{k}")
+    db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+    join(nid, us, lat, lon)
+    db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+    nq = night(nid)["current_nq_id"]
+    for u in us[:k]:
+        db.v("select dc_submit_fake(%s,%s)", (nq, "bill " + u[:6]), uid=u)
+    db.q("select dc_finish(%s)", (nid,))
+    return nid, db.v("select amount_cents from dc_bills where night_id=%s", (nid,))
+
+
+res = {k: bill_for(k)[1] for k in (3, 4, 7, 8)}
+check("bills: 3=0, 4=2000, 7=3500, 8=3700", res == {3: 0, 4: 2000, 7: 3500, 8: 3700}, str(res))
+nid_nc, amt = bill_for(8, no_charge=True)
+check("bills: a no-charge night is 0", amt == 0, str(amt))
+nid_b, _ = bill_for(8)
+db.q("update app_config set value='900' where key='dc_rate_cents'")
+db.q("update app_config set value='9999' where key='dc_cap_cents'")
+check("changing settings afterwards leaves the bill alone", db.v("select amount_cents from dc_bills where night_id=%s", (nid_b,)) == 3700)
+db.q("update app_config set value='500' where key='dc_rate_cents'")
+db.q("update app_config set value='3700' where key='dc_cap_cents'")
+
+# ---------------------------------------------------------------------------------------------
+print("== Too few players")
+vid, lat, lon = make_venue("dcsim_orl")
+nid = schedule(vid)
+us = make_users(2, "few")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, us, lat, lon)
+db.now = to_dt(night(nid)["starts_at"]); r = advance(nid)
+check("under 3 players at start time: waits in the lobby", r == "waiting" and night(nid)["status"] == "lobby", r)
+db.now = to_dt(night(nid)["starts_at"]) + timedelta(minutes=29); advance(nid)
+check("still waiting at 29 minutes", night(nid)["status"] == "lobby")
+db.now = to_dt(night(nid)["starts_at"]) + timedelta(minutes=30); advance(nid)
+check("cancels 30 minutes after the start time", night(nid)["status"] == "cancelled")
+
+# ---------------------------------------------------------------------------------------------
+print("== No repeats across nights")
+vid, lat, lon = make_venue("dcsim_den")
+vid2, lat2, lon2 = make_venue("dcsim_den")
+regulars = make_users(4, "rg")
+for (v_, la, lo), day in (((vid, lat, lon), 0), ((vid2, lat2, lon2), 1)):
+    db.now = REAL_NOW + timedelta(days=day, minutes=1)
+    nid = schedule(v_)
+    db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+    join(nid, regulars, la, lo)
+    db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+    run_night(nid, regulars)
+dups = db.v("""select count(*) from (
+  select p.user_id, q.question_id from dc_players p join dc_night_questions q on q.night_id = p.night_id and q.opened_at >= p.joined_at
+   where p.user_id = any(%s::uuid[]) and q.question_id is not null group by 1, 2 having count(*) > 1) x""", (regulars,))
+check("no player gets the same question twice across nights", dups == 0, str(dups))
+db.now = REAL_NOW + timedelta(minutes=1)
+
+# ---------------------------------------------------------------------------------------------
+print("== Ten nights at once, 3 markets, 2 time zones, 40 players each")
+db.now = REAL_NOW + timedelta(hours=3)
+start = db.now + timedelta(minutes=10)
+nights = []
+for i in range(10):
+    mk = MARKETS[i % 3][0]
+    vid, lat, lon = make_venue(mk)
+    nid = schedule(vid, start=start)
+    us = make_users(40, f"m{i}_")
+    nights.append((nid, us, vid, lat, lon))
+db.now = start - timedelta(minutes=60)
+for nid, us, vid, lat, lon in nights:
+    advance(nid)
+    join(nid, us, lat, lon)
+    for u in us:
+        confirm_checkin(u, vid)
+other = nights[1][1][0]
+r = db.v("select dc_join(%s,%s,%s,null)", (nights[0][0], nights[0][3], nights[0][4]), uid=other)
+check("a player in one open night can't join a second", r["ok"] is False and r["reason"] == "in_other_night", str(r))
+db.now = start
+for nid, *_ in nights:
+    advance(nid)
+snap = {nid: night(nid)["settings"] for nid, *_ in nights}
+# Mid-evening config change must not reach running nights.
+db.q("update app_config set value='5' where key='dc_write_secs'")
+db.q("update app_config set value='7' where key='dc_pts_truth'")
+# Run all nights together, phase by phase, in lockstep; cancel one and pause another partway.
+logs = {nid: [] for nid, *_ in nights}
+cancelled, paused = nights[8][0], nights[9][0]
+step = 0
+while True:
+    step += 1
+    if step == 7:
+        db.v("select dc_cancel_night(%s)", (cancelled,), uid=ADMIN)
+        db.v("select dc_pause(%s)", (paused,), uid=ADMIN)
+    live = [x for x in nights if night(x[0])["status"] in ("live",)]
+    if not live:
+        break
+    soonest = min(to_dt(night(x[0])["phase_ends_at"]) for x in live)
+    for nid, us, *_ in live:
+        n = night(nid)
+        if to_dt(n["phase_ends_at"]) > soonest:
+            continue
+        nq = n["current_nq_id"]
+        if n["phase"] == "write":
+            act = [r_[0] for r_ in db.q("select u::text from dc_active(%s) u", (nq,))]
+            for u in act[:-1]:
+                db.v("select dc_submit_fake(%s,%s)", (nq, f"multi {u[:8]} {random.random()}"), uid=u)
+        if n["phase"] == "vote":
+            for u, opts in db.q("select user_id::text, options::text[] from dc_vote_sets where nq_id=%s", (nq,))[:-1]:
+                db.v("select dc_vote(%s,%s)", (nq, random.choice(opts)), uid=u)
+        logs[nid].append((n["phase"], (to_dt(n["phase_ends_at"]) - log_start.get(nid, start)).total_seconds()))
+    db.now = soonest
+    for nid, *_ in live:
+        if to_dt(night(nid)["phase_ends_at"]) <= db.now:
+            advance(nid)
+            log_start[nid] = db.now
+done = [night(n_[0])["status"] for n_ in nights]
+check("8 untouched nights finished", done[:8] == ["finished"] * 8, str(done))
+check("the cancelled and paused nights stayed that way", done[8] == "cancelled" and done[9] == "paused", str(done[8:]))
+badtime = {nid: [x for x in lg if abs(x[1] - expected_len(x[0])) > 0.01] for nid, lg in logs.items()}
+check("every night kept its own timing (config change ignored)", all(not v for v in badtime.values()),
+      str({k: v[:2] for k, v in badtime.items() if v}))
+truth_pts = db.v("""select bool_and(truth_pts in (0, 1000 * q.multiplier)) from dc_points p join dc_night_questions q on q.id = p.nq_id
+                     where q.night_id = any(%s)""", ([n_[0] for n_ in nights[:8]],))
+check("scoring used each night's snapshot (1000 per truth, not the new 7)", truth_pts is True)
+bills = db.q("select amount_cents from dc_bills where night_id = any(%s)", ([n_[0] for n_ in nights[:8]],))
+check("bills used each night's snapshot", all(b[0] == 3700 for b in bills), str(bills))
+shared = db.v("""select count(*) from (select n.market_id, n.local_date, q.question_id from dc_night_questions q join dc_nights n on n.id=q.night_id
+                  where n.id = any(%s) and q.question_id is not null group by 1,2,3 having count(distinct n.id) > 1) x""",
+              ([n_[0] for n_ in nights],))
+check("no two nights in the same market on the same evening share a question", shared == 0, str(shared))
+leak = db.v("""select count(*) from realtime.messages where topic like 'dc_night:%%'
+                and split_part(topic, ':', 2) <> payload->>'night_id'""")
+check("every channel message belongs to its own night", leak == 0, str(leak))
+a_user, b_night = nights[0][1][0], nights[1][0]
+can = db.v("select dc_in_night(%s)", (b_night,), uid=a_user)
+check("a player isn't allowed on another night's channel", can is False)
+db.q("update app_config set value='45' where key='dc_write_secs'")
+db.q("update app_config set value='1000' where key='dc_pts_truth'")
+
+print()
+print(f"{len(FAILS)} failed" if FAILS else "All checks passed")
+sys.exit(len(FAILS))
