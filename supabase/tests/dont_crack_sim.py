@@ -457,6 +457,26 @@ check("staff never count toward the bill", bill == 5, str(bill))
 check("a player outside the geofence keeps playing (no location check after joining)", n["status"] == "finished")
 
 # ---------------------------------------------------------------------------------------------
+print("== Room code joins")
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+rc_here, rc_away, rc_bad = make_users(3, "rc")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+code = night(nid)["room_code"]
+r = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, code.lower()), uid=rc_away)   # ~1 km away
+check("room code joins from away, no check-in needed", r["ok"] is True and r["method"] == "room_code", str(r))
+check("  ...and no check-in is started away from the brewery",
+      db.v("select count(*) from checkins where user_id=%s", (rc_away,)) == 0)
+r = db.v("select dc_join(%s,null,null,%s)", (nid, code), uid=rc_here)
+check("room code joins with no location at all", r["ok"] is True, str(r))
+r = db.v("select dc_join(%s,%s,%s,%s)", (nid, lat, lon + 0.01, "ZZZZZ"), uid=rc_bad)
+check("a wrong room code is refused", r["ok"] is False and r["reason"] == "bad_code", str(r))
+r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=rc_bad)
+st_ = state(nid, rc_bad)
+check("joining at the brewery starts the check-in dwell (pending)",
+      r["ok"] is True and st_["checkin"] is not None and st_["checkin"]["status"] == "pending", str(st_.get("checkin")))
+
+# ---------------------------------------------------------------------------------------------
 print("== Bills with test settings")
 
 

@@ -25,6 +25,7 @@ export type DcState = {
   phase: 'lobby' | 'write' | 'vote' | 'reveal' | 'break' | 'final';
   round: number; q: number; ends_at: string | null; paused_remaining_ms: number | null; server_now: string;
   room_code: string | null; players: number; joined: boolean; staff: boolean; tv_url: string;
+  checkin: { id: number; status: 'pending' | 'confirmed'; ready_at: string } | null;
   me: null | {
     score: number; place: number | null; eligible: boolean | null; name: string; prompt_id: number | null;
     prompt_answer: string | null; active: boolean; subject: boolean;
@@ -49,8 +50,10 @@ export async function dcMyNight() {
 export async function dcState(night: number) {
   return unwrap(await supabase.rpc('dc_state', { p_night: night })) as DcState | null;
 }
-export async function dcJoin(night: number, at: { lat: number; lon: number } | null, roomCode: string | null) {
-  return unwrap(await supabase.rpc('dc_join', { p_night: night, p_lat: at?.lat ?? null, p_lon: at?.lon ?? null, p_room_code: roomCode })) as
+export async function dcJoin(night: number, at: { lat: number; lon: number; mocked?: boolean } | null, roomCode: string | null) {
+  return unwrap(await supabase.rpc('dc_join', {
+    p_night: night, p_lat: at?.lat ?? null, p_lon: at?.lon ?? null, p_room_code: roomCode, p_mocked: at?.mocked ?? false,
+  })) as
     { ok: boolean; reason?: string; opens_at?: string };
 }
 export async function dcSetPrompt(night: number, prompt: number | null, answer: string | null) {

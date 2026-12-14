@@ -762,7 +762,11 @@ begin
   end if;
 end $$;
 
-create or replace function dc_join(p_night bigint, p_lat double precision, p_lon double precision, p_room_code text)
+-- Join with location (at the brewery) or the room code on the TV. Either way, a phone that is at the
+-- brewery starts its check-in here (the 15-minute dwell), so a room-code joiner can still place.
+drop function if exists dc_join(bigint, double precision, double precision, text);
+create or replace function dc_join(p_night bigint, p_lat double precision, p_lon double precision, p_room_code text,
+                                   p_mocked boolean default false)
 returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -800,7 +804,7 @@ begin
      and not exists (select 1 from checkins where user_id = uid and venue_id = n.venue_id and status = 'pending'
                        and created_at > now() - interval '3 hours') then
     begin
-      ci := check_in(n.venue_id, p_lat, p_lon);
+      ci := check_in(n.venue_id, p_lat, p_lon, coalesce(p_mocked, false));
       cid := (ci->>'checkin_id')::bigint;
     exception when others then ci := null;
     end;
@@ -981,6 +985,13 @@ begin
     'joined', me.user_id is not null,
     'staff', dc_can_manage(n.venue_id),
     'tv_url', 'https://crackem-support.pages.dev/dc/?code=' || n.room_code,
+    -- Their check-in here, so the game screen can confirm it once the dwell time is up.
+    'checkin', (select jsonb_build_object('id', c.id, 'status', c.status,
+                  'ready_at', c.dwell_from + dwell_minutes() * interval '1 minute')
+                  from checkins c where me.user_id is not null and c.user_id = uid and c.venue_id = n.venue_id
+                   and ((c.status = 'pending' and c.created_at > now() - interval '3 hours')
+                        or (c.status = 'confirmed' and c.confirmed_at > n.starts_at - interval '6 hours'))
+                 order by (c.status = 'confirmed') desc, c.created_at desc limit 1),
     'me', case when me.user_id is not null then jsonb_build_object(
             'score', me.score, 'place', me.place, 'eligible', me.eligible, 'name', dc_label(p_night, uid),
             'prompt_id', me.prompt_id, 'prompt_answer', me.prompt_answer, 'active', active,
@@ -1017,8 +1028,8 @@ begin
     res := res || jsonb_build_object('promo', n.promo_text,
       'optins', (select count(*) from dc_players where night_id = p_night and prompt_id is not null),
       'optin_goal', dc_set(n, 'dc_r3_min_optins'),
-      'prompts', case when n.round_no < 3 then (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'text', replace(replace(replace(prompt, '{name}''s', 'your'), '{name} has', 'you have'), '{name}', 'you')) order by sort, id), '[]')
-                                                 from dc_prompts where active) end);
+      'prompts', case when n.round_no < 3 then (select coalesce(jsonb_agg(jsonb_build_object('id', pr.id, 'text', replace(replace(replace(pr.prompt, '{name}''s', 'your'), '{name} has', 'you have'), '{name}', 'you')) order by pr.sort, pr.id), '[]')
+                                                 from dc_prompts pr where pr.active) end);
   end if;
   if n.status = 'finished' then
     res := res || jsonb_build_object(
@@ -1443,7 +1454,7 @@ begin
     execute 'revoke all on function ' || f || ' from public, anon, authenticated';
   end loop;
 end $$;
-grant execute on function dc_join(bigint, double precision, double precision, text), dc_set_prompt(bigint, bigint, text),
+grant execute on function dc_join(bigint, double precision, double precision, text, boolean), dc_set_prompt(bigint, bigint, text),
   dc_submit_fake(bigint, text), dc_vote(bigint, uuid), dc_state(bigint), dc_venue_nights(text), dc_my_night(),
   dc_schedule_night(text[], timestamp, text, text, boolean), dc_cancel_night(bigint), dc_start_now(bigint),
   dc_pause(bigint), dc_resume(bigint), dc_hide_fake(uuid), dc_admin_nights(text, text), dc_admin_night(bigint),

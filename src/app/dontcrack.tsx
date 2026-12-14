@@ -11,7 +11,8 @@ import {
   type DcBoardRow, type DcPrompt, type DcRevealItem, type DcState,
 } from '@/lib/dontcrack';
 import { feedback } from '@/lib/feedback';
-import { quickFix } from '@/lib/use-location';
+import { confirmCheckIn } from '@/lib/api';
+import { currentFix } from '@/lib/use-location';
 import { mmss } from '@/hooks/use-countdown';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -26,6 +27,7 @@ export default function DontCrack() {
   const { night } = useLocalSearchParams<{ night: string }>();
   const id = Number(night) || null;
   const { st, left, reload } = useNight(id);
+  useConfirmCheckin(st ?? null, reload);
 
   if (st === undefined) return <Screen tabs={false}><ActivityIndicator style={{ marginTop: 80 }} /></Screen>;
   if (st === null) {
@@ -58,6 +60,26 @@ export default function DontCrack() {
   );
 }
 
+/** Joining starts the check-in's 15-minute dwell. Confirm it here once the time is up, so players
+ * don't have to leave the game for the check-in screen. Tries again every minute until it counts. */
+function useConfirmCheckin(st: DcState | null, reload: () => void) {
+  const c = st?.checkin;
+  useEffect(() => {
+    if (!c || c.status !== 'pending') return;
+    let gone = false;
+    const attempt = async () => {
+      if (gone || Date.now() < new Date(c.ready_at).getTime()) return;
+      const fix = await currentFix().catch(() => null);
+      if (!fix || gone) return;
+      const r = await confirmCheckIn(c.id, fix).catch(() => null);
+      if (r && 'ok' in r && r.ok) reload();
+    };
+    const first = setTimeout(attempt, Math.max(0, new Date(c.ready_at).getTime() - Date.now()) + 2000);
+    const again = setInterval(attempt, 60000);
+    return () => { gone = true; clearTimeout(first); clearInterval(again); };
+  }, [c?.id, c?.status, c?.ready_at, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 function Header({ st, left }: { st: DcState; left: number }) {
   const theme = useTheme();
   const live = st.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(st.phase);
@@ -85,7 +107,8 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
   async function go(withCode: boolean) {
     setBusy(true); setMsg(null);
     try {
-      const at = withCode ? null : await quickFix(true).catch(() => null);
+      // Send the location with a room code too: a phone at the brewery still starts its check-in.
+      const at = await currentFix().catch(() => null);
       const r = await dcJoin(st.night_id, at, withCode ? code.trim().toUpperCase() : null);
       if (r.ok) { feedback('tap'); onJoined(); return; }
       if (r.reason === 'too_far') setNeedCode(true);
