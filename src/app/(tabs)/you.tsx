@@ -102,6 +102,7 @@ function Account({ email }: { email: string }) {
       <Settings />
       {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}
       {admin && <Button kind="quiet" label="Put my test brewery here" onPress={() => putTestBrewery()} />}
+      {admin && <Button kind="quiet" label="Test brewery testers ›" onPress={() => router.push('/testers')} />}
       {admin && !year && <Button kind="quiet" label="Preview year in review" onPress={() => router.push('/year')} />}
       {admin && <Button kind="quiet" label="Opening screen quotes ›" onPress={() => router.push('/splash-admin')} />}
       {admin && <Button kind="quiet" label="Trivia questions ›" onPress={() => router.push('/trivia-admin')} />}
@@ -192,7 +193,7 @@ async function putTestBrewery() {
   try {
     const fix = await currentFix();
     const id = await placeTestVenue(fix.lat, fix.lon);
-    Alert.alert('Test brewery is here', 'Only you can see it. Move it any time with this button.', [
+    Alert.alert('Test brewery is here', 'Only you and your testers can see it. Move it any time with this button.', [
       { text: 'Open it', onPress: () => router.push({ pathname: '/venue/[id]', params: { id } }) },
       { text: 'OK', style: 'cancel' },
     ]);
