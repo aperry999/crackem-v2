@@ -11,7 +11,8 @@
   html, body { height: 100%; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 2.4vh/1.35 system-ui, -apple-system, Segoe UI, sans-serif; overflow: hidden; }
   main { height: 100%; display: flex; flex-direction: column; padding: 4vh 5vw; gap: 3vh; }
-  header { display: flex; align-items: baseline; gap: 2vw; }
+  header { display: flex; align-items: center; gap: 2vw; }
+  .logo { height: 8vh; width: auto; display: block; }
   .dot { color: #E0952B; }
   .eyebrow { color: var(--amber); font-weight: 800; letter-spacing: .12em; font-size: 2.2vh; flex: 1; }
   .clock { font-size: 7vh; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -62,7 +63,7 @@
 </head>
 <body>
 <main>
-  <header><div class="eyebrow" id="eyebrow" aria-label="Liebation">lie<span class="dot">·</span>bation</div><div class="clock" id="clock"></div></header>
+  <header><img class="logo" src="liebation-logo.png" alt="Liebation"><div class="eyebrow" id="eyebrow"></div><div class="clock" id="clock"></div></header>
   <section id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:3vh"><h1>Loading…</h1></section>
 </main>
 <div id="promo" aria-live="polite"><img class="bg" alt=""><img class="fg" alt="Brewery promotion"><div class="strip" id="pstrip"></div></div>
@@ -181,7 +182,7 @@ function render() {
   const live = t.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(t.phase);
   const eb = ' · ' + t.venue.toUpperCase() + (t.league && t.league.reigning ? ' · 👑 REIGNING CHAMPION' : '') +
     (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
-  if ($('eyebrow').dataset.k !== eb) { $('eyebrow').dataset.k = eb; $('eyebrow').innerHTML = dw('lie·bation') + esc(eb); $('eyebrow').setAttribute('aria-label', 'Liebation' + eb); }
+  if ($('eyebrow').dataset.k !== eb) { $('eyebrow').dataset.k = eb; $('eyebrow').textContent = eb.replace(/^ · /, ''); }
   let h = '';
   if (t.status === 'cancelled') h = '<h1>Tonight’s game night was cancelled.</h1>';
   else if (t.status === 'finished') {
