@@ -22,6 +22,39 @@ export type DcRevealItem = {
 };
 export type DcBoardRow = { rank: number; name: string; score: number; place: number | null; me: boolean };
 export type DcPrompt = { id: number; text: string };
+// Brewery promo images (lobby and breaks). Image k shows from cycle_from + k * every_secs.
+export type DcPromos = { images: { url: string; w: number | null; h: number | null }[]; every_secs?: number; show_secs?: number; cycle_from?: string };
+export type DcPromo = { id: number; path: string; width: number | null; height: number | null; starts_on: string | null;
+  ends_on: string | null; sort_order: number; active: boolean };
+export async function dcPromosList(venue: string) {
+  return unwrap(await supabase.rpc('dc_promos_list', { p_venue: venue })) as { max: number; today: string; promos: DcPromo[] };
+}
+export async function dcPromoAdd(venue: string, path: string, width: number, height: number) {
+  return unwrap(await supabase.rpc('dc_promo_add', { p_venue: venue, p_path: path, p_width: width, p_height: height })) as { ok: boolean; reason?: string; active?: boolean };
+}
+export async function dcPromoUpdate(id: number, active: boolean, starts: string | null, ends: string | null) {
+  return unwrap(await supabase.rpc('dc_promo_update', { p_id: id, p_active: active, p_starts: starts, p_ends: ends })) as { ok: boolean; reason?: string };
+}
+export async function dcPromoReorder(venue: string, ids: number[]) {
+  return unwrap(await supabase.rpc('dc_promo_reorder', { p_venue: venue, p_ids: ids }));
+}
+export async function dcPromoDelete(id: number) {
+  const r = unwrap(await supabase.rpc('dc_promo_delete', { p_id: id })) as { ok: boolean; path: string };
+  if (r.ok) await supabase.storage.from('dc-promos').remove([r.path]);
+  return r;
+}
+export async function dcPromosFor(venues: string[]) {
+  return unwrap(await supabase.rpc('dc_promos_for', { p_venues: venues })) as { id: number; venue_id: string; path: string; starts_on: string | null; ends_on: string | null }[];
+}
+export const promoUrl = (path: string) => supabase.storage.from('dc-promos').getPublicUrl(path).data.publicUrl;
+// The promo the TV is showing now, or the last one it showed (the first before any).
+export function currentPromo(p: DcPromos | undefined, offsetMs: number) {
+  if (!p || !p.images?.length || !p.cycle_from || !p.every_secs) return null;
+  const e = (Date.now() + offsetMs - new Date(p.cycle_from).getTime()) / 1000;
+  const k = Math.max(1, Math.floor(e / p.every_secs));
+  return p.images[(k - 1) % p.images.length];
+}
+
 export type DcState = {
   night_id: number; venue_id: string; venue: string; starts_at: string; mode: 'family' | 'after_dark';
   status: 'scheduled' | 'lobby' | 'live' | 'paused' | 'finished' | 'cancelled';
@@ -38,7 +71,7 @@ export type DcState = {
   options?: DcOption[]; my_vote?: string | null;
   reveal?: DcRevealItem[]; my_points?: number | null;
   leaderboard?: DcBoardRow[];
-  promo?: string | null; optins?: number; optin_goal?: number; prompts?: DcPrompt[] | null;
+  promo?: string | null; promos?: DcPromos; optins?: number; optin_goal?: number; prompts?: DcPrompt[] | null;
   winner?: string | null; title?: string | null; top?: { place: number; name: string; score: number }[];
   best_lie?: { text: string; fooled: number } | null; badge_earned?: boolean | null;
   rematch?: DcRematch | null; rematch_of?: number | null; after_dark_requested?: boolean;
@@ -208,9 +241,9 @@ export async function dcAdminNight(id: number) {
     bill: { player_count: number; amount_cents: number; no_charge: boolean } | null;
   } | null;
 }
-export async function dcSchedule(venues: string[], localStart: string, mode: string, promo: string, noCharge: boolean, rematch: boolean) {
+export async function dcSchedule(venues: string[], localStart: string, mode: string, promo: string, noCharge: boolean, rematch: boolean, promoIds: number[] | null = null) {
   return unwrap(await supabase.rpc('dc_schedule_night', {
-    p_venues: venues, p_local_start: localStart, p_mode: mode, p_promo: promo, p_no_charge: noCharge, p_rematch: rematch,
+    p_venues: venues, p_local_start: localStart, p_mode: mode, p_promo: promo, p_no_charge: noCharge, p_rematch: rematch, p_promo_ids: promoIds,
   })) as { ok: boolean; ids: number[] };
 }
 export async function dcStaff(fn: 'dc_cancel_night' | 'dc_start_now' | 'dc_pause' | 'dc_resume', night: number) {

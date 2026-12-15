@@ -10,7 +10,7 @@ import { Dot } from '@/components/dot-word';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import {
-  DC_REASON, dcJoin, dcRematchVote, dcSetPrompt, dcSubmitFake, dcVote, useNight,
+  currentPromo, DC_REASON, dcJoin, dcRematchVote, dcSetPrompt, dcSubmitFake, dcVote, useNight,
   type DcBoardRow, type DcPrompt, type DcRevealItem, type DcState,
 } from '@/lib/dontcrack';
 import { canTakeSelfie, dcLeave, SELFIE_ERROR, takeSelfie, uploadSelfie, usePhotoUrls } from '@/lib/dcphotos';
@@ -435,9 +435,23 @@ function Break({ st, reload }: { st: DcState; reload: () => void }) {
       <Heading label="Liederboard"><Dot w="lie·derboard" /></Heading>
       {st.leaderboard && <Board rows={st.leaderboard} />}
       <ThemedText>Your score: {st.me?.score.toLocaleString()}. Round {st.round + 1} counts {st.round + 1 === 2 ? 'double' : 'triple'}.</ThemedText>
-      {st.promo ? <Card><ThemedText>{st.promo}</ThemedText></Card> : null}
+      <BreakPromo st={st} />
       <PromptPicker st={st} reload={reload} nudge={(st.optins ?? 0) < (st.optin_goal ?? 5)} />
     </View>
+  );
+}
+
+// The brewery's promo text and the image the TV is on now (small, not a slideshow).
+function BreakPromo({ st }: { st: DcState }) {
+  const [offset] = useState(() => new Date(st.server_now).getTime() - Date.now());
+  const img = currentPromo(st.promos, offset);
+  if (!st.promo && !img) return null;
+  return (
+    <Card style={{ gap: 10 }}>
+      {img ? <Image source={{ uri: img.url }} contentFit="contain" accessibilityLabel={`Promotion from ${st.venue}`}
+        style={{ width: '100%', aspectRatio: img.w && img.h ? Math.max(0.8, img.w / img.h) : 1.5, borderRadius: 8 }} /> : null}
+      {st.promo ? <ThemedText>{st.promo}</ThemedText> : null}
+    </Card>
   );
 }
 

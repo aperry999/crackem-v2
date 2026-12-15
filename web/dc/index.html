@@ -47,6 +47,15 @@
   .wall .p { display: flex; flex-direction: column; align-items: center; gap: .6vh; width: 15vh; }
   .wall .p .nm { font-size: 2vh; max-width: 15vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .faces { display: flex; flex-wrap: wrap; gap: .8vh; margin-top: .8vh; }
+  /* Brewery promos (lobby and breaks): the whole image, over a blurred, darkened copy; the strip stays visible. */
+  #promo { position: fixed; inset: 0; display: none; background: #000; z-index: 5; }
+  #promo.on { display: block; animation: fade .6s ease-out; }
+  #promo .bg { position: absolute; inset: -5%; width: 110%; height: 110%; object-fit: cover; filter: blur(4vh) brightness(.45); }
+  #promo .fg { position: absolute; left: 0; right: 0; top: 0; bottom: 12vh; width: 100%; height: calc(100% - 12vh); object-fit: contain; }
+  #promo .strip { position: absolute; left: 0; right: 0; bottom: 0; height: 12vh; display: flex; align-items: center; gap: 4vw; padding: 0 5vw;
+                  background: rgba(20,17,13,.92); border-top: 1px solid var(--line); font-size: 3.4vh; font-weight: 800; }
+  #promo .strip .c { font-size: 6vh; font-variant-numeric: tabular-nums; margin-left: auto; }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
   @keyframes in { from { opacity: 0; transform: translateY(2vh); } to { opacity: 1; transform: none; } }
   @media (max-aspect-ratio: 1/1) { .grid { grid-template-columns: 1fr; } }
 </style>
@@ -56,6 +65,7 @@
   <header><div class="eyebrow" id="eyebrow" aria-label="Liebation">lie<span class="dot">·</span>bation</div><div class="clock" id="clock"></div></header>
   <section id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:3vh"><h1>Loading…</h1></section>
 </main>
+<div id="promo" aria-live="polite"><img class="bg" alt=""><img class="fg" alt="Brewery promotion"><div class="strip" id="pstrip"></div></div>
 <script>
 const SB = 'https://dxdeqsoixtrbxyyhefdg.supabase.co';
 const KEY = 'sb_publishable_cakFUqdutMamBh8wTmp1jg_6CV91ro_';
@@ -77,6 +87,7 @@ async function load() {
   if (!t) { $('view').innerHTML = '<h1>No game night with code ' + esc(code) + '.</h1>'; return; }
   offset = new Date(t.server_now).getTime() - Date.now();
   brandColors();
+  preload();
   await photos();
   render();
 }
@@ -217,9 +228,42 @@ function render() {
   const k = h;
   if (k !== lastKey) { $('view').innerHTML = h; lastKey = k; }
 }
+// Brewery promos: image k shows from cycle_from + k * every_secs for show_secs, cycling, on the server clock.
+let preloaded = '';
+function preload() {
+  const imgs = (t.promos && t.promos.images) || [];
+  const k = imgs.map((i) => i.url).join('|');
+  if (k === preloaded) return;
+  preloaded = k;
+  imgs.forEach((i) => { const im = new Image(); im.src = i.url; });
+}
+function promoNow() {
+  const p = t && t.promos;
+  if (!p || !p.images || !p.images.length || !p.cycle_from || !(p.every_secs > 0)) return null;
+  const inLobby = t.status === 'scheduled' || t.status === 'lobby';
+  if (!inLobby && !(t.status === 'live' && t.phase === 'break')) return null;
+  const e = (Date.now() + offset - new Date(p.cycle_from).getTime()) / 1000;
+  const k = Math.floor(e / p.every_secs);
+  if (k < 1 || e - k * p.every_secs >= p.show_secs) return null;
+  return { img: p.images[(k - 1) % p.images.length], lobby: inLobby };
+}
+function promoTick(s) {
+  const now = promoNow(), el = $('promo');
+  if (!now) { if (el.classList.contains('on')) el.classList.remove('on'); return; }
+  if (el.dataset.u !== now.img.url) {
+    el.dataset.u = now.img.url;
+    el.querySelector('.bg').src = now.img.url;
+    el.querySelector('.fg').src = now.img.url;
+  }
+  const strip = (now.lobby ? '<span>Room code <span style="color:var(--gold)">' + esc(t.room_code) + '</span></span><span>' + t.players + (t.players === 1 ? ' player' : ' players') + ' joined</span>'
+                           : '<span>Break · ' + esc(t.venue) + '</span>') + '<span class="c">' + mmss(s) + '</span>';
+  if ($('pstrip').dataset.k !== strip) { $('pstrip').dataset.k = strip; $('pstrip').innerHTML = strip; }
+  if (!el.classList.contains('on')) el.classList.add('on');
+}
 function tick() {
   if (!t) return;
   const s = left();
+  promoTick(s);
   const voting = t.status === 'finished' && t.rematch && t.rematch.state === 'voting';
   const live = (['scheduled', 'lobby', 'live'].includes(t.status) || voting) && t.ends_at;
   $('clock').textContent = live || t.status === 'paused' ? mmss(s) : '';
