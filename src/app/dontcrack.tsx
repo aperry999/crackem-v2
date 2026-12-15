@@ -49,7 +49,7 @@ export default function DontCrack() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>{`DON’T CRACK · ${st.venue.toUpperCase()}`}</Eyebrow>
+        <Eyebrow>{`LIE·bation · ${st.venue.toUpperCase()}`}</Eyebrow>
         <Header st={st} left={left} />
       </View>
       {!st.joined ? <Join st={st} onJoined={reload} />

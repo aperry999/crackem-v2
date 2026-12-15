@@ -30,7 +30,7 @@ export function DontCrackCard({ nights, signedIn }: { nights: DcVenueNight[]; si
   return (
     <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ flex: 1, gap: 2 }}>
-        <ThemedText style={{ fontSize: 17, lineHeight: 22, fontWeight: 800 }}>🤥 Don’t Crack - a bluffing game night</ThemedText>
+        <ThemedText style={{ fontSize: 17, lineHeight: 22, fontWeight: 800 }}>🤥 LIE·bation - a bluffing game night</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">{signedIn ? note : `${note} Sign in to play.`}</ThemedText>
       </View>
       {signedIn && (

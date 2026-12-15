@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Don't Crack</title>
+<title>Liebation</title>
 <style>
   :root { --bg: #14110d; --card: #201b15; --ink: #f6efe4; --muted: #b8ab97; --line: #3a3127; --amber: #f2a33a; --gold: #ffd36b; --hop: #8fbf5a; }
   * { box-sizing: border-box; }
@@ -52,7 +52,7 @@
 </head>
 <body>
 <main>
-  <header><div class="eyebrow" id="eyebrow">DON’T CRACK</div><div class="clock" id="clock"></div></header>
+  <header><div class="eyebrow" id="eyebrow">LIE·bation</div><div class="clock" id="clock"></div></header>
   <section id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:3vh"><h1>Loading…</h1></section>
 </main>
 <script>
@@ -153,7 +153,7 @@ function rematch(r) {
 }
 function render() {
   const live = t.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(t.phase);
-  $('eyebrow').textContent = 'DON’T CRACK · ' + t.venue.toUpperCase() + (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
+  $('eyebrow').textContent = 'LIE·bation · ' + t.venue.toUpperCase() + (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
   let h = '';
   if (t.status === 'cancelled') h = '<h1>Tonight’s game night was cancelled.</h1>';
   else if (t.status === 'finished') {
@@ -162,7 +162,8 @@ function render() {
       rematch(t.rematch) +
       '<div class="grid"><div class="card">' + board(t.leaderboard) + '</div>' + qr() + '</div>';
   } else if (t.status === 'scheduled' || t.status === 'lobby') {
-    h = '<div class="grid"><div><div class="muted" style="font-size:3vh">Play on your phone, here at the brewery</div><div class="code" style="font-size:11vh;letter-spacing:0">Open Crackem, tap Join</div>' +
+    h = '<div class="big" style="margin-bottom:2vh">Welcome to Liebation at ' + esc(t.venue) + '</div>' +
+      '<div class="grid"><div><div class="muted" style="font-size:3vh">Play on your phone, here at the brewery</div><div class="code" style="font-size:11vh;letter-spacing:0">Open Crackem, tap Join</div>' +
       '<h1 style="margin-top:3vh">' + t.players + (t.players === 1 ? ' player' : ' players') + ' in</h1>' +
       (t.people ? '<div class="wall" style="margin-top:2vh;max-height:40vh">' + t.people.map((p) => '<div class="p">' + face(p.name, p.photo, 13) + '<div class="nm">' + esc(p.name) + '</div></div>').join('') + '</div>'
                 : '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>') +
