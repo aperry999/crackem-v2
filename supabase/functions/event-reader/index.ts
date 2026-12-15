@@ -283,7 +283,7 @@ async function readVenue(j: Job) {
     // Events found earlier from posts that are still up count as refreshed (the 14-day hide leaves them alone).
     const { data: kept } = await db.rpc('event_reads_refresh', { p_venue: j.venue_id,
       p_permalinks: posts.map((p) => p.permalink).filter(Boolean) });
-    found = Number(kept ?? 0) + unique.length;
+    found = Number(kept ?? unique.length);   // every upcoming event the venue has now, new ones included
     await finish(j.venue_id, found, null, looked ? handle : null, looked, flag);
     return { id: j.venue_id, found, handle };
   } catch (e) {
