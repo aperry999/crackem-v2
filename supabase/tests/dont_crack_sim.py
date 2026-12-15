@@ -1192,6 +1192,86 @@ db.now = saved
 # A real night feeds the league through dc_finish.
 check("a played night stores per-question scores and its league score", night(rid)["scored_q"] == 15 or night(nid)["scored_q"] is not None,
       str(night(nid).get("scored_q")))
+# ---------------------------------------------------------------------------------------------
+print("== Brewery promos on the TV (lobby and breaks)")
+pv, plat, plon = make_venue("dcsim_orl")
+PP = []
+for i in range(6):
+    path = f"{pv}/{uuid.uuid4()}.jpg"
+    db.q("insert into storage.objects (bucket_id, name) values ('dc-promos', %s)", (path,))
+    PP.append(db.v("select dc_promo_add(%s,%s,%s,%s)", (pv, path, 1080 if i % 2 else 1000, 1920 if i % 2 else 1000), uid=ADMIN))
+check("promos 1-5 saved switched on", all(x["ok"] and x["active"] for x in PP[:5]), str(PP))
+check("a 6th is saved switched off (max 5 active)", PP[5]["ok"] and PP[5]["active"] is False, str(PP[5]))
+r6 = db.v("select dc_promo_update(%s, true, null, null)", (PP[5]["id"],), uid=ADMIN)
+check("turning on a 6th is refused", r6 == {"ok": False, "reason": "max"}, str(r6))
+plain = make_users(1, "pp")[0]
+try:
+    db.v("select dc_promos_list(%s)", (pv,), uid=plain)
+    ok = False
+except Exception:
+    ok = True
+check("non-staff can't read or change the library", ok)
+check("no upload, no row", db.v("select dc_promo_add(%s,%s,1,1)", (pv, f"{pv}/nope.jpg"), uid=ADMIN)["reason"] == "no_upload")
+today = db.v("select venue_local_date(%s, now())", (pv,))
+db.v("select dc_promo_update(%s, true, null, %s::date - 1)", (PP[1]["id"], today), uid=ADMIN)   # expired
+db.v("select dc_promo_update(%s, true, %s::date + 1, null)", (PP[2]["id"], today), uid=ADMIN)   # not started yet
+db.v("select dc_promo_reorder(%s, %s)", (pv, [PP[i]["id"] for i in (4, 3, 0, 1, 2, 5)]), uid=ADMIN)
+
+
+def promo_ids(block):
+    return [db.v("select id from dc_promos where %s like '%%' || path", (x["url"],)) for x in block["images"]]
+
+
+pn = schedule(pv)
+db.q("update dc_nights set phase_ends_at = %s where id = %s", (db.now, pn))
+advance(pn)
+tv = db.v("select dc_tv(%s)", (night(pn)["room_code"],))
+check("lobby: TV gets the active, in-date promos in show order", promo_ids(tv["promos"]) == [PP[i]["id"] for i in (4, 3, 0)],
+      str(promo_ids(tv["promos"])))
+check("  ...expired and not-yet-started promos left out",
+      PP[1]["id"] not in promo_ids(tv["promos"]) and PP[2]["id"] not in promo_ids(tv["promos"]))
+check("  ...with sizes for an uncropped fit (9:16 and 1:1)",
+      {(x["w"], x["h"]) for x in tv["promos"]["images"]} == {(1080, 1920), (1000, 1000)}, str(tv["promos"]["images"]))
+check("  ...timing 120 s / 15 s from settings", tv["promos"]["every_secs"] == 120 and tv["promos"]["show_secs"] == 15, str(tv["promos"]))
+check("  ...public file addresses", tv["promos"]["images"][0]["url"].startswith("https://") and "/dc-promos/" + pv + "/" in tv["promos"]["images"][0]["url"])
+st0 = state(pn, ADMIN)
+check("phones get the same promo block", st0 and st0["promos"]["images"] == tv["promos"]["images"])
+loc = lambda h: db.v("select ((now() + %s * interval '1 hour') at time zone venue_tz(%s))::timestamp", (h, pv))
+pn2 = db.v("select dc_schedule_night(array[%s], %s, 'family', null, false, null, %s)", (pv, loc(3), [PP[3]["id"]]), uid=ADMIN)["ids"][0]
+check("schedule form pick: only the picked promo",
+      promo_ids(db.v("select dc_promo_info(n) from dc_nights n where id=%s", (pn2,))) == [PP[3]["id"]])
+pn3 = db.v("select dc_schedule_night(array[%s], %s, 'family', null, false, null, %s)", (pv, loc(4), [PP[3]["id"] + 100000]), uid=ADMIN)["ids"][0]
+check("  ...a pick with none of this brewery's promos shows none",
+      db.v("select dc_promo_info(n) from dc_nights n where id=%s", (pn3,))["images"] == [])
+PL = make_users(3, "pq")
+for u in PL:
+    confirm_checkin(u, pv)
+join(pn, PL, plat, plon)
+jump_to_end(pn)
+n = night(pn)
+check("promo night started", n["status"] == "live", n["status"])
+tvq = db.v("select dc_tv(%s)", (n["room_code"],))
+check("during a question: no promos", tvq["phase"] == "write" and tvq["promos"]["images"] == [], str(tvq.get("promos")))
+db.q("update app_config set value='30' where key='dc_promo_every_secs'")
+guard = 0
+while night(pn)["phase"] != "break" and guard < 60:
+    jump_to_end(pn)
+    guard += 1
+    if night(pn)["phase"] in ("write", "vote", "reveal"):
+        t_ = db.v("select dc_tv(%s)", (n["room_code"],))
+        if t_["promos"]["images"]:
+            check("no promos during questions, votes or reveals", False, t_["phase"])
+tvb = db.v("select dc_tv(%s)", (n["room_code"],))
+check("break: promos back", tvb["phase"] == "break" and len(tvb["promos"]["images"]) == 3, str(tvb.get("phase")))
+check("  ...a setting changed mid-night doesn't affect it (still 120 s)", tvb["promos"]["every_secs"] == 120, str(tvb["promos"]))
+check("  ...cycle starts when the break began",
+      to_dt(tvb["promos"]["cycle_from"]) == to_dt(tvb["ends_at"]) - timedelta(seconds=600), str(tvb["promos"]["cycle_from"]))
+check("phones in the break get the promos", len(state(pn, PL[0])["promos"]["images"]) == 3)
+db.q("update app_config set value='120' where key='dc_promo_every_secs'")
+d = db.v("select dc_promo_delete(%s)", (PP[0]["id"],), uid=ADMIN)
+check("delete returns the file path for removal", d["ok"] and d["path"].startswith(pv + "/"), str(d))
+jump_to_end(pn)
+
 db.q("update app_config set value='45' where key='dc_write_secs'")
 db.q("update app_config set value='1000' where key='dc_pts_truth'")
 

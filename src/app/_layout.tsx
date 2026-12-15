@@ -49,6 +49,7 @@ export default function RootLayout() {
         <Stack.Screen name="dc-admin" />
         <Stack.Screen name="dc-pool" />
         <Stack.Screen name="dc-league" />
+        <Stack.Screen name="dc-promos" />
       </Stack>
       <SplashOverlay />
     </ThemeProvider>

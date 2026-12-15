@@ -2,6 +2,7 @@
 // nights at one or more breweries in one step, and run a night: start, pause, resume, cancel,
 // hide a fake. History shows player counts, bills and places. Admin-only in the pilot.
 import { router, useLocalSearchParams } from 'expo-router';
+import { Image } from 'expo-image';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
 
@@ -12,7 +13,7 @@ import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { searchVenues, type SearchHit } from '@/lib/api';
 import { dcHidePhoto, usePhotoUrls } from '@/lib/dcphotos';
 import {
-  dcAdminLists, dcAdminNight, dcAdminNights, dcApproveAfterDark, dcHideFake, dcSchedule, dcStaff, type DcAdminNight,
+  dcAdminLists, dcAdminNight, dcAdminNights, dcApproveAfterDark, dcHideFake, dcPromosFor, dcSchedule, dcStaff, promoUrl, type DcAdminNight,
 } from '@/lib/dontcrack';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -64,6 +65,7 @@ function Board({ onOpen }: { onOpen: (id: number) => void }) {
       {scheduling && <Schedule onDone={() => { setScheduling(false); load(); }} />}
       <Button kind="quiet" label="Liebrary, prompts, words and settings ›" onPress={() => router.push('/dc-pool')} />
       <Button kind="quiet" label="City league (every night's score) ›" onPress={() => router.push('/dc-league')} />
+      <Button kind="quiet" label="Promo images for the TV ›" onPress={() => router.push('/dc-promos')} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         <Chip label="All cities" on={!market} onPress={() => setMarket(null)} />
         {markets.map(([id, name]) => <Chip key={id} label={name} on={market === id} onPress={() => setMarket(id)} />)}
@@ -130,6 +132,13 @@ function Schedule({ onDone }: { onDone: () => void }) {
   const [noCharge, setNoCharge] = useState(true);
   const [rematch, setRematch] = useState(true);
   const [busy, setBusy] = useState(false);
+  // Promo images: every active one (default), or only the ones ticked.
+  const [promoList, setPromoList] = useState<Awaited<ReturnType<typeof dcPromosFor>>>([]);
+  const [pickPromos, setPickPromos] = useState(false);
+  const [promoPick, setPromoPick] = useState<number[]>([]);
+  useEffect(() => {
+    dcPromosFor(picked.map((p) => p.venue_id)).then(setPromoList).catch(() => setPromoList([]));
+  }, [picked]);
   useEffect(() => {   // "Allow rematches" starts from the dc_rematch_on setting
     dcAdminLists().then((l) => setRematch(l.settings.find((x) => x.key === 'dc_rematch_on')?.value !== '0')).catch(() => {});
   }, []);
@@ -143,7 +152,7 @@ function Schedule({ onDone }: { onDone: () => void }) {
   async function save() {
     setBusy(true);
     try {
-      const r = await dcSchedule(picked.map((p) => p.venue_id), `${date} ${time}`, mode, promo, noCharge, rematch);
+      const r = await dcSchedule(picked.map((p) => p.venue_id), `${date} ${time}`, mode, promo, noCharge, rematch, pickPromos ? promoPick : null);
       Alert.alert('Scheduled', `${r.ids.length} ${r.ids.length === 1 ? 'night' : 'nights'} added. Each brewery’s own time zone is used.`);
       onDone();
     } catch (e) { Alert.alert('Couldn’t schedule', e instanceof Error ? e.message : String(e)); }
@@ -174,6 +183,30 @@ function Schedule({ onDone }: { onDone: () => void }) {
       </View>
       <ThemedText type="smallBold" nativeID="lbl-p">Brewery promo (shown in the lobby and breaks)</ThemedText>
       <TextInput accessibilityLabelledBy="lbl-p" style={input} value={promo} onChangeText={setPromo} multiline placeholder="e.g. $5 pints of the IPA until 9" placeholderTextColor={theme.textSecondary} />
+      {promoList.length ? (
+        <>
+          <ThemedText type="smallBold">Promo images on the TV</ThemedText>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <Chip label={`All active (${promoList.length})`} on={!pickPromos} onPress={() => setPickPromos(false)} />
+            <Chip label="Pick" on={pickPromos} onPress={() => setPickPromos(true)} />
+          </View>
+          {pickPromos ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {promoList.map((p) => {
+                const on = promoPick.includes(p.id);
+                const name = picked.find((v) => v.venue_id === p.venue_id)?.name ?? '';
+                return (
+                  <Pressable key={p.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`Promo image for ${name}`}
+                    onPress={() => setPromoPick(on ? promoPick.filter((x) => x !== p.id) : [...promoPick, p.id])}
+                    style={{ borderWidth: 3, borderColor: on ? theme.amber : 'transparent', borderRadius: 10 }}>
+                    <Image source={{ uri: promoUrl(p.path) }} contentFit="cover" style={{ width: 88, height: 88, borderRadius: 7, opacity: on ? 1 : 0.5 }} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </>
+      ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
         <ThemedText nativeID="lbl-nc">No charge for this night</ThemedText>
         <Switch accessibilityLabelledBy="lbl-nc" value={noCharge} onValueChange={setNoCharge} trackColor={{ true: theme.amber }} />
