@@ -9,7 +9,7 @@ import { DcAvatar, DcFaces } from '@/components/dc-avatar';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import {
-  DC_REASON, dcJoin, dcSetPrompt, dcSubmitFake, dcVote, useNight,
+  DC_REASON, dcJoin, dcRematchVote, dcSetPrompt, dcSubmitFake, dcVote, useNight,
   type DcBoardRow, type DcPrompt, type DcRevealItem, type DcState,
 } from '@/lib/dontcrack';
 import { canTakeSelfie, dcLeave, SELFIE_ERROR, takeSelfie, uploadSelfie, usePhotoUrls } from '@/lib/dcphotos';
@@ -54,7 +54,7 @@ export default function DontCrack() {
       </View>
       {!st.joined ? <Join st={st} onJoined={reload} />
         : st.status === 'cancelled' ? <ThemedText>This game night was cancelled.</ThemedText>
-        : st.status === 'finished' ? <Final st={st} />
+        : st.status === 'finished' ? <Final st={st} left={left} reload={reload} />
         : st.status === 'paused' ? <Paused st={st} photo={photo} />
         : st.phase === 'lobby' || st.status === 'lobby' || st.status === 'scheduled' ? <Lobby st={st} left={left} reload={reload} />
         : st.phase === 'write' ? <Write key={st.question?.id} st={st} reload={reload} photo={photo} />
@@ -449,10 +449,11 @@ function Paused({ st, photo }: { st: DcState; photo: PhotoFn }) {
   );
 }
 
-function Final({ st }: { st: DcState }) {
+function Final({ st, left, reload }: { st: DcState; left: number; reload: () => void }) {
   const me = st.me!;
   return (
     <View style={{ gap: 12 }}>
+      <Rematch st={st} left={left} reload={reload} />
       {st.title && st.winner && (
         <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
           <ThemedText type="smallBold" themeColor="amberInk">{st.title.toUpperCase()}</ThemedText>
@@ -476,6 +477,77 @@ function Final({ st }: { st: DcState }) {
       {st.leaderboard && <Board rows={st.leaderboard} />}
       <Button kind="quiet" label="Close" onPress={() => router.back()} />
     </View>
+  );
+}
+
+/** "Play again?" after the final screen. Yes voters move into the rematch lobby by themselves. */
+function Rematch({ st, left, reload }: { st: DcState; left: number; reload: () => void }) {
+  const r = st.rematch;
+  const [busy, setBusy] = useState(false);
+  const target = r?.state === 'created' && r.in_rematch ? r.night_id : null;
+  useEffect(() => {
+    if (target) router.replace({ pathname: '/dontcrack', params: { night: String(target) } });
+  }, [target]);
+  if (!r) return null;
+  const vote = async (yes: boolean, ad: boolean | null = null) => {
+    setBusy(true);
+    try {
+      const res = await dcRematchVote(st.night_id, yes, ad);
+      if (!res.ok) Alert.alert('Couldn’t vote', DC_REASON[res.reason ?? ''] ?? 'Voting has closed.');
+      feedback('tap');
+      reload();
+    } catch (e) {
+      Alert.alert('Couldn’t vote', e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
+  if (r.state === 'declined') {
+    return (
+      <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+        <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800 }}>Thanks for playing!</ThemedText>
+        {r.reason === 'closing' && <ThemedText type="small" themeColor="textSecondary">No time for a rematch before closing.</ThemedText>}
+      </Card>
+    );
+  }
+  if (r.state === 'created') {
+    return (
+      <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+        <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800 }}>Rematch is on!</ThemedText>
+        {r.night_id && !r.in_rematch && (
+          <Button label="Join the rematch" onPress={() => router.replace({ pathname: '/dontcrack', params: { night: String(r.night_id) } })} />
+        )}
+      </Card>
+    );
+  }
+  const pick = (on: boolean, label: string, yes: boolean, ad: boolean | null) => (
+    <View style={{ flex: 1 }}><Button kind={on ? 'primary' : 'quiet'} label={on ? `✓ ${label}` : label} disabled={busy} onPress={() => vote(yes, ad)} /></View>
+  );
+  return (
+    <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+      <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800 }}>Play again?</ThemedText>
+      <ThemedText>
+        {r.yes} of {r.need} needed want a rematch{left > 0 ? ` · decided in ${mmss(left)}` : ''}
+      </ThemedText>
+      {r.can_vote ? (
+        <>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {pick(r.my_vote === true, 'Yes', true, r.my_after_dark)}
+            {pick(r.my_vote === false, 'No', false, null)}
+          </View>
+          {r.my_vote === true && r.after_dark_allowed && (
+            <>
+              <ThemedText style={{ fontWeight: 700 }}>Make the rematch After dark?</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">Everyone who says Yes has to agree, and staff approve it.</ThemedText>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                {pick(r.my_after_dark === true, 'Yes', true, true)}
+                {pick(r.my_after_dark === false, 'No', true, false)}
+              </View>
+            </>
+          )}
+        </>
+      ) : (
+        <ThemedText type="small" themeColor="textSecondary">Only players still in this game can vote.</ThemedText>
+      )}
+    </Card>
   );
 }
 
