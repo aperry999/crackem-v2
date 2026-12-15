@@ -62,6 +62,7 @@ function Board({ onOpen }: { onOpen: (id: number) => void }) {
       <Button label={scheduling ? 'Close' : 'Schedule a night'} kind={scheduling ? 'quiet' : 'primary'} onPress={() => setScheduling(!scheduling)} />
       {scheduling && <Schedule onDone={() => { setScheduling(false); load(); }} />}
       <Button kind="quiet" label="Questions, prompts, words and settings ›" onPress={() => router.push('/dc-pool')} />
+      <Button kind="quiet" label="City league (every night's score) ›" onPress={() => router.push('/dc-league')} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         <Chip label="All cities" on={!market} onPress={() => setMarket(null)} />
         {markets.map(([id, name]) => <Chip key={id} label={name} on={market === id} onPress={() => setMarket(id)} />)}

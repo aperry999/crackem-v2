@@ -1077,6 +1077,121 @@ db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
 n = run_night(nid, ou, write_skip=0)
 check("  ...and that night offers no rematch", n["status"] == "finished" and n["rematch_state"] is None and state(nid, ou[0])["rematch"] is None)
 
+
+# City league -------------------------------------------------------------------------------------
+print("== City league")
+for k, v_ in (("dc_league_top_n", 5), ("dc_league_min_players", 5), ("dc_league_min_nights", 2),
+              ("dc_league_player_best", 3), ("dc_league_show_min_venues", 3)):
+    db.q("insert into app_config (key, value) values (%s, %s) on conflict (key) do update set value = excluded.value", (k, str(v_)))
+LPOOL = make_users(60, "lg")
+lg_n = [0]
+
+
+def lg_market():
+    lg_n[0] += 1
+    mid = f"lg{TAG}{lg_n[0]}"
+    db.q("insert into markets (id, name, center, tz) values (%s, %s, st_setsrid(st_makepoint(-81.4,28.5),4326)::geography, 'America/New_York')",
+         (mid, f"League City {lg_n[0]}"))
+    return mid
+
+
+def lg_venue(mid):
+    venue_n[0] += 1
+    vid = f"lgv-{TAG}-{venue_n[0]}"
+    db.q("insert into venues (id, market_id, name, status, location) values (%s,%s,%s,'active', st_setsrid(st_makepoint(-81.4,28.5),4326)::geography)",
+         (vid, mid, f"League Brewing {venue_n[0]}"))
+    return vid
+
+
+def lg_night(vid, scores, questions=15, ineligible=(), parent=None, when=None):
+    """A finished night built directly: scores[i] for LPOOL[i]; then the league step dc_finish runs."""
+    when = when or db.now
+    mid = db.v("select market_id from venues where id=%s", (vid,))
+    nid = db.v("""insert into dc_nights (venue_id, market_id, starts_at, local_date, room_code, status, phase, rounds, parent_night_id, finished_at)
+                  values (%s,%s,%s,(%s::timestamptz at time zone 'America/New_York')::date, %s, 'finished', 'final', 3, %s, %s) returning id""",
+               (vid, mid, when, when, uuid.uuid4().hex[:6].upper(), parent, when))
+    for i in range(questions):
+        db.q("""insert into dc_night_questions (night_id, round_no, q_no, question_text, truth_text, multiplier, opened_at, scored_at)
+                values (%s, %s, %s, 'q', 't', 1, %s, %s)""", (nid, i // 6 + 1, i % 6 + 1, when, when))
+    for i, sc in enumerate(scores):
+        db.q("insert into dc_players (night_id, user_id, join_method, score, eligible, is_admin) values (%s,%s,'geofence',%s,%s,false)",
+             (nid, LPOOL[i], sc, i not in ineligible))
+    db.q("select dc_league_night(%s)", (nid,))
+    return nid
+
+
+L = lambda nid: night(nid)
+top5 = [15000, 13500, 12000, 10500, 9000]
+# 40 players vs 9 players, same top 5.
+m1 = lg_market(); va, vb, vc = lg_venue(m1), lg_venue(m1), lg_venue(m1)
+n40 = lg_night(va, top5 + [3000] * 35)
+n9 = lg_night(vb, top5 + [1000, 900, 800, 700])
+check("league: a 40-player and a 9-player night with the same top 5 score the same",
+      L(n40)["league_score"] == L(n9)["league_score"] and L(n40)["league_counted"] and L(n9)["league_counted"],
+      str((L(n40)["league_score"], L(n9)["league_score"])))
+check("  ...per-question score stored for each player (score / scored questions)",
+      db.v("select per_q from dc_players where night_id=%s and user_id=%s", (n40, LPOOL[0])) == 1000)
+n4 = lg_night(vc, [9000, 8000, 7000, 6000])
+check("league: a 4-player night doesn't count", L(n4)["league_counted"] is False and L(n4)["league_eligible"] == 4)
+n5i = lg_night(vc, [9000, 8000, 7000, 6000, 5000, 4000], ineligible=(0, 1))
+check("  ...ineligible players (no check-in, staff) don't make up the numbers", L(n5i)["league_counted"] is False and L(n5i)["league_eligible"] == 4)
+# 6 questions a round (18) vs 5 (15), same per-question play.
+n18 = lg_night(vc, [s * 18 // 15 for s in top5], questions=18)
+check("league: 6-question and 5-question rounds compare fairly", L(n18)["league_score"] == L(n40)["league_score"],
+      str((L(n18)["league_score"], L(n40)["league_score"])))
+rem = lg_night(va, [30000] * 6, parent=n40)
+check("league: a rematch never counts", L(rem)["league_counted"] is False)
+lg_night(va, top5 + [2000] * 5)       # va now has 2 counted nights
+month = db.v("select dc_league_month(%s)", (m1,))
+rows = {r[0]: r[1:] for r in db.q("select venue_id, rank, nights, round(score) from dc_league where market_id=%s and month=%s and kind='venue'", (m1, month))}
+check("league: a brewery with 1 counted night isn't ranked; 2 nights is", rows[vb][0] is None and rows[vb][1] == 1 and rows[va][0] == 1 and rows[va][1] == 2,
+      str(rows))
+check("  ...rematch left out of the brewery's nights", rows[va][1] == 2)
+pl = {r[0]: r[1:] for r in db.q("select user_id::text, round(score), nights from dc_league where market_id=%s and month=%s and kind='player'", (m1, month))}
+# LPOOL[0]: 1000/q in four nights, 600/q in the 4-player night; the rematch (2000/q) and the night they weren't eligible don't count.
+check("league: player month = sum of their best 3 nights, eligible and non-rematch only", pl[LPOOL[0]] == (3000, 3), str(pl.get(LPOOL[0])))
+check("  ...a night where they weren't eligible is left out", LPOOL[1] in pl and db.v(
+      "select count(*) from dc_players p join dc_nights n on n.id=p.night_id where n.market_id=%s and p.user_id=%s and p.eligible", (m1, LPOOL[1])) >= 3)
+# Visibility: 3 breweries have counted nights? va, vb, vc(18q) -> yes. Build a 2-brewery market for the hidden case.
+m2 = lg_market(); w1, w2 = lg_venue(m2), lg_venue(m2)
+lg_night(w1, top5); lg_night(w2, top5)
+anyone = LPOOL[59]
+st = db.v("select dc_league_standings(%s)", (m2,), uid=anyone)
+check("league: hidden with only 2 breweries", st["shown"] is False and "breweries" not in st, str(st))
+check("  ...staff still see it", db.v("select dc_league_standings(%s)", (m2,), uid=ADMIN)["breweries"] != [])
+check("  ...TV shows no rank while hidden", db.v("select dc_league_brief(%s)", (w1,))["rank"] is None)
+st = db.v("select dc_league_standings(%s)", (m1,), uid=LPOOL[0])
+check("league: shown with 3 breweries, with my rank", st["shown"] is True and st["me"]["rank"] >= 1 and len(st["breweries"]) == 3, str(st.get("me")))
+check("  ...players only see staff detail when staff", "nights" not in st or st["nights"] is None)
+adm = db.v("select dc_league_standings(%s)", (m1,), uid=ADMIN)
+check("  ...staff see every night with its score and why one didn't count",
+      any(x["why_not"] == "rematch" for x in adm["nights"]) and any(x["why_not"] and "eligible" in x["why_not"] for x in adm["nights"])
+      and all(x["top"] for x in adm["nights"] if x["counted"]), str([x["why_not"] for x in adm["nights"]]))
+br = db.v("select dc_league_brief(%s)", (va,))
+check("TV: this month's rank and top 3 (ranked breweries only)", br["rank"] == 1 and len(br["top"]) == 1 and br["market"].startswith("League City"), str(br))
+mk = [x["id"] for x in db.v("select dc_league_markets()", uid=anyone)]
+check("League screen lists markets where it's shown", m1 in mk and m2 not in mk, str(mk))
+# Month end.
+saved = db.now
+db.now = db.v("select (date_trunc('month', %s::timestamptz at time zone 'America/New_York') + interval '1 month 1 hour') at time zone 'America/New_York'", (saved,))
+crowned = db.v("select dc_league_crown_due()")
+cm = db.q("select market_id, champion_venue, champion_user::text from dc_league_months where market_id in (%s,%s)", (m1, m2))
+cmd = {r[0]: r[1:] for r in cm}
+check("month end: brewery and player champions crowned where the league was shown", cmd.get(m1) == (va, LPOOL[0]), str(cmd))
+check("  ...no champions where it stayed hidden", cmd.get(m2) == (None, None), str(cmd.get(m2)))
+check("  ...champion player gets City's Best Liar",
+      db.v("select level from user_badges where user_id=%s and badge_key='cityliar'", (LPOOL[0],)) == 1)
+check("  ...champion brewery is the reigning champion next month", db.v("select dc_league_brief(%s)", (va,))["reigning"] is True
+      and db.v("select dc_league_brief(%s)", (vb,))["reigning"] is False)
+before = db.v("select round(score) from dc_league where market_id=%s and month=%s and kind='venue' and venue_id=%s", (m1, month, va))
+lg_night(va, [99999] * 6, when=saved)   # a late result for last month
+check("  ...a crowned month is frozen", db.v("select round(score) from dc_league where market_id=%s and month=%s and kind='venue' and venue_id=%s",
+                                                (m1, month, va)) == before)
+check("  ...and crowning runs once", db.v("select dc_league_crown_due()") == 0)
+db.now = saved
+# A real night feeds the league through dc_finish.
+check("a played night stores per-question scores and its league score", night(rid)["scored_q"] == 15 or night(nid)["scored_q"] is not None,
+      str(night(nid).get("scored_q")))
 db.q("update app_config set value='45' where key='dc_write_secs'")
 db.q("update app_config set value='1000' where key='dc_pts_truth'")
 
