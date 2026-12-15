@@ -248,6 +248,18 @@ def main():
                for v in venues if v["id"] in branded]
     db.upsert("venues", plain)
     db.upsert("venues", managed)
+    # On-demand events (migration 20270119000000): only markets on the nightly tier get their events
+    # from this run. The others are read by the in-app reader; loading or marking them gone here
+    # would overwrite those reads with stale cached posts, or wipe them.
+    try:
+        nightly = set(db.call("POST", "/rpc/nightly_markets", {}) or [])
+    except urllib.error.HTTPError:
+        nightly = {m["id"] for m in markets}   # function not there yet: old behavior, every market
+        print("  nightly_markets() missing: loading events for every market")
+    skipped = sorted({e["market_id"] for e in events} - nightly)
+    if skipped:
+        print(f"  on-demand markets, events not loaded here: {', '.join(skipped)}")
+    events = [e for e in events if e["market_id"] in nightly]
     db.upsert("events", events)
     if outreach and emails:
         # Never overwrites an address the brewery gave us itself; US venues only.
@@ -255,6 +267,8 @@ def main():
         print(f"  brewery emails: {len(emails)} found on websites, {n} new or changed")
     today = dt.date.today().isoformat()
     for m in markets:
+        if m["id"] not in nightly:
+            continue
         keep = [e["id"] for e in events if e["market_id"] == m["id"]]
         gone = db.call("POST", "/rpc/mark_events_gone", {"p_market": m["id"], "p_from": today, "p_keep": keep})
         print(f"  {m['id']}: {len(keep)} events loaded, {gone} marked gone")

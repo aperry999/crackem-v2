@@ -48,6 +48,7 @@ export type Venue = {
   hours_disputed_at?: string | null;    // a visitor said they're wrong (cleared by a later confirm)
   status?: string;
   community_fit?: GroupFit;
+  events_read_at?: string | null;   // last on-demand read of its Instagram/website (found events or not)
 };
 
 export type VenueEvent = {
@@ -462,6 +463,15 @@ export async function addTestTester(email: string) {
 }
 export async function removeTestTester(email: string) {
   return unwrap(await supabase.rpc('admin_remove_test_tester', { p_email: email })) as boolean;
+}
+
+/** On-demand events: queue reads for nearby breweries; returns the ones being read right now. */
+export async function requestEventReads(lat: number, lon: number) {
+  return unwrap(await supabase.rpc('request_event_reads', { p_lat: lat, p_lon: lon })) as string[];
+}
+export type EventReadStatus = { venue_id: string; done: boolean; found: number | null; read_at: string | null };
+export async function eventReadStatus(ids: string[]) {
+  return unwrap(await supabase.rpc('event_read_status', { p_venue_ids: ids })) as EventReadStatus[];
 }
 
 /** Opening splash: brewery count, the quote list, and a message that replaces the quote when set. */
