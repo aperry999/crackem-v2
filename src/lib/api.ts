@@ -446,7 +446,10 @@ export async function appConfig() {
 
 /** Staff: put (or move) your private test brewery where you're standing. Returns its id. */
 export async function placeTestVenue(lat: number, lon: number) {
-  return unwrap(await supabase.rpc('admin_place_test_venue', { p_lat: lat, p_lon: lon })) as string;
+  // The phone's time zone, so game nights there are scheduled in local time (e.g. Europe/Madrid).
+  let tz: string | null = null;
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? null; } catch { /* older engine: server keeps its default */ }
+  return unwrap(await supabase.rpc('admin_place_test_venue', { p_lat: lat, p_lon: lon, p_tz: tz })) as string;
 }
 
 /** Opening splash: brewery count, the quote list, and a message that replaces the quote when set. */
