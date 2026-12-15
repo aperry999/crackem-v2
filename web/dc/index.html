@@ -12,6 +12,7 @@
   body { margin: 0; background: var(--bg); color: var(--ink); font: 2.4vh/1.35 system-ui, -apple-system, Segoe UI, sans-serif; overflow: hidden; }
   main { height: 100%; display: flex; flex-direction: column; padding: 4vh 5vw; gap: 3vh; }
   header { display: flex; align-items: baseline; gap: 2vw; }
+  .dot { color: #E0952B; }
   .eyebrow { color: var(--amber); font-weight: 800; letter-spacing: .12em; font-size: 2.2vh; flex: 1; }
   .clock { font-size: 7vh; font-weight: 800; font-variant-numeric: tabular-nums; }
   .clock.low { color: #ff7a6b; }
@@ -52,7 +53,7 @@
 </head>
 <body>
 <main>
-  <header><div class="eyebrow" id="eyebrow">LIE·bation</div><div class="clock" id="clock"></div></header>
+  <header><div class="eyebrow" id="eyebrow" aria-label="Liebation">lie<span class="dot">·</span>bation</div><div class="clock" id="clock"></div></header>
   <section id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:3vh"><h1>Loading…</h1></section>
 </main>
 <script>
@@ -144,6 +145,14 @@ function qr() {
   return '<div class="card"><div style="font-size:3vh;font-weight:800;margin-bottom:1.4vh">Play on your phone</div><div class="qr"><img src="../tv/qr-get.svg" alt="QR code to get the Crackem app"></div>' +
     '<div class="muted" style="margin-top:1.2vh">Get Crackem, open this brewery and tap Join. Your phone needs to be here, with location on.</div></div>';
 }
+// Display words with the amber dot; screen readers get the plain spelling.
+const PLAIN = { 'lie·bation': 'Liebation', 'lie·brary': 'Liebrary', 'lie·derboard': 'Liederboard', 'lie·nup': 'Lienup' };
+function dw(w) { const [a, b] = w.split('·'); return '<span aria-label="' + PLAIN[w] + '">' + a + '<span class="dot" aria-hidden="true">·</span>' + b + '</span>'; }
+function leagueLine(l, venue) {
+  if (!l || !l.shown || !l.top || !l.top.length) return '';
+  return '<div style="font-size:3vh;margin:-1vh 0 2vh"><b>This month in ' + esc(l.market) + ':</b> ' + esc(venue) + (l.rank ? ' #' + l.rank : ' not ranked yet') +
+    ' <span class="muted">· ' + l.top.map((x) => ['🥇', '🥈', '🥉'][x.rank - 1] + ' ' + esc(x.name)).join(' · ') + '</span></div>';
+}
 function league(l, venue) {
   if (!l || !l.shown || !l.top || !l.top.length) return '';
   return '<div class="card" style="margin-top:2vh;font-size:3vh"><b>This month in ' + esc(l.market) + ':</b> ' +
@@ -159,22 +168,24 @@ function rematch(r) {
 }
 function render() {
   const live = t.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(t.phase);
-  $('eyebrow').textContent = 'LIE·bation · ' + t.venue.toUpperCase() + (t.league && t.league.reigning ? ' · 👑 REIGNING CHAMPION' : '') +
+  const eb = ' · ' + t.venue.toUpperCase() + (t.league && t.league.reigning ? ' · 👑 REIGNING CHAMPION' : '') +
     (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
+  if ($('eyebrow').dataset.k !== eb) { $('eyebrow').dataset.k = eb; $('eyebrow').innerHTML = dw('lie·bation') + esc(eb); $('eyebrow').setAttribute('aria-label', 'Liebation' + eb); }
   let h = '';
   if (t.status === 'cancelled') h = '<h1>Tonight’s game night was cancelled.</h1>';
   else if (t.status === 'finished') {
     h = '<div class="lbl">' + esc(t.title || 'FINAL') + '</div><div class="podium">' +
       (t.top || []).map((p) => '<div>' + ['🥇', '🥈', '🥉'][p.place - 1] + ' ' + esc(p.name) + ' · ' + p.score.toLocaleString() + '</div>').join('') + '</div>' +
       rematch(t.rematch) + league(t.league, t.venue) +
-      '<div class="grid"><div class="card">' + board(t.leaderboard) + '</div>' + qr() + '</div>';
+      '<div class="grid"><div class="card"><div class="lbl" style="margin-bottom:1vh;text-transform:none">' + dw('lie·derboard') + '</div>' + board(t.leaderboard) + '</div>' + qr() + '</div>';
   } else if (t.status === 'scheduled' || t.status === 'lobby') {
-    h = '<div class="big" style="margin-bottom:2vh">Welcome to Liebation at ' + esc(t.venue) + '</div>' +
+    h = '<div class="big" style="margin-bottom:2vh" aria-label="Welcome to Liebation at ' + esc(t.venue) + '">Welcome to ' + dw('lie·bation') + ' at ' + esc(t.venue) + '</div>' +
+      leagueLine(t.league, t.venue) +
       '<div class="grid"><div><div class="muted" style="font-size:3vh">Play on your phone, here at the brewery</div><div class="code" style="font-size:11vh;letter-spacing:0">Open Crackem, tap Join</div>' +
       '<h1 style="margin-top:3vh">' + t.players + (t.players === 1 ? ' player' : ' players') + ' in</h1>' +
-      (t.people ? '<div class="wall" style="margin-top:2vh;max-height:40vh">' + t.people.map((p) => '<div class="p">' + face(p.name, p.photo, 13) + '<div class="nm">' + esc(p.name) + '</div></div>').join('') + '</div>'
+      (t.people ? '<div class="lbl" style="margin-top:2vh;text-transform:none">' + dw('lie·nup') + '</div><div class="wall" style="margin-top:1vh;max-height:38vh">' + t.people.map((p) => '<div class="p">' + face(p.name, p.photo, 13) + '<div class="nm">' + esc(p.name) + '</div></div>').join('') + '</div>'
                 : '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>') +
-      (t.promo ? '<div class="card" style="margin-top:3vh;font-size:3vh">' + esc(t.promo) + '</div>' : '') + league(t.league, t.venue) + '</div>' +
+      (t.promo ? '<div class="card" style="margin-top:3vh;font-size:3vh">' + esc(t.promo) + '</div>' : '') + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:2vh"><div class="card"><div style="font-size:3vh;font-weight:800">How to play</div>' +
       '<div class="muted">Everyone writes a fake answer. Then pick the real one. 1,000 points for the truth, 500 for every player your lie fools.</div></div>' + qr() + '</div></div>';
   } else if (t.status === 'paused') {
@@ -198,7 +209,7 @@ function render() {
           '<div class="lbl">' + esc(lbl) + '</div></div><div class="t">' + esc(o.text) + '</div>' + faces(o.fooled, o.fooled_photos, 5) + '<div class="who">' + esc(who) + '</div></div>';
       }).join('') + '</div>';
   } else if (t.phase === 'break') {
-    h = '<div class="grid"><div class="card"><div class="lbl" style="margin-bottom:1vh">LEADERBOARD</div>' + board(t.leaderboard) + '</div>' +
+    h = '<div class="grid"><div class="card"><div class="lbl" style="margin-bottom:1vh;text-transform:none">' + dw('lie·derboard') + '</div>' + board(t.leaderboard) + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:2vh">' + (t.promo ? '<div class="card" style="font-size:3.4vh">' + esc(t.promo) + '</div>' : '') +
       '<div class="card"><div style="font-size:3vh;font-weight:800">Round ' + (t.round + 1) + ' counts ' + (t.round + 1 === 2 ? 'double' : 'triple') + '</div>' +
       (t.round + 1 === 3 ? '<div class="muted">Answer a prompt in the app for a chance to be a question.</div>' : '') + '</div>' + qr() + '</div></div>';

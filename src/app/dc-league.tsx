@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
+import { Dot } from '@/components/dot-word';
 import { ThemedText } from '@/components/themed-text';
 import { Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { dcLeagueMarkets, dcLeagueStandings, type DcLeague, type DcLeagueMarket } from '@/lib/dontcrack';
@@ -39,7 +40,7 @@ export default function DcLeagueScreen() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>LIE·bation</Eyebrow>
+        <Eyebrow label="Liebation"><Dot w="lie·bation" /></Eyebrow>
         <Title>City league</Title>
         <ThemedText themeColor="textSecondary">
           Breweries score the average of their top 5 players per question, and players score their best 3 nights of the month.

@@ -6,6 +6,7 @@ import { Image } from 'expo-image';
 import { ActivityIndicator, Alert, Pressable, TextInput, View } from 'react-native';
 
 import { DcAvatar, DcFaces } from '@/components/dc-avatar';
+import { Dot } from '@/components/dot-word';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import {
@@ -49,7 +50,7 @@ export default function DontCrack() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>{`LIE·bation · ${st.venue.toUpperCase()}`}</Eyebrow>
+        <Eyebrow label={`Liebation · ${st.venue}`}><Dot w="lie·bation" />{` · ${st.venue.toUpperCase()}`}</Eyebrow>
         <Header st={st} left={left} />
       </View>
       {!st.joined ? <Join st={st} onJoined={reload} />
@@ -431,7 +432,7 @@ function Board({ rows }: { rows: DcBoardRow[] }) {
 function Break({ st, reload }: { st: DcState; reload: () => void }) {
   return (
     <View style={{ gap: 12 }}>
-      <Heading>Leaderboard</Heading>
+      <Heading label="Liederboard"><Dot w="lie·derboard" /></Heading>
       {st.leaderboard && <Board rows={st.leaderboard} />}
       <ThemedText>Your score: {st.me?.score.toLocaleString()}. Round {st.round + 1} counts {st.round + 1 === 2 ? 'double' : 'triple'}.</ThemedText>
       {st.promo ? <Card><ThemedText>{st.promo}</ThemedText></Card> : null}
