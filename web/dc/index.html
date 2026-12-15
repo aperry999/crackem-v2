@@ -17,6 +17,7 @@
   .eyebrow { color: var(--amber); font-weight: 800; letter-spacing: .12em; font-size: 2.2vh; flex: 1; }
   .clock { font-size: 7vh; font-weight: 800; font-variant-numeric: tabular-nums; }
   .clock.low { color: #ff7a6b; }
+  .clock { white-space: nowrap; }
   h1 { font-size: 6.4vh; line-height: 1.1; margin: 0; }
   .about { color: var(--gold); font-weight: 800; font-size: 3vh; letter-spacing: .08em; }
   .muted { color: var(--muted); }
@@ -257,7 +258,7 @@ function promoTick(s) {
     el.querySelector('.fg').src = now.img.url;
   }
   const strip = (now.lobby ? '<span>Room code <span style="color:var(--gold)">' + esc(t.room_code) + '</span></span><span>' + t.players + (t.players === 1 ? ' player' : ' players') + ' joined</span>'
-                           : '<span>Break · ' + esc(t.venue) + '</span>') + '<span class="c">' + mmss(s) + '</span>';
+                           : '<span>Break · ' + esc(t.venue) + '</span>') + '<span class="c">' + (t.status === 'scheduled' ? 'Lobby opens in ' : '') + mmss(s) + '</span>';
   if ($('pstrip').dataset.k !== strip) { $('pstrip').dataset.k = strip; $('pstrip').innerHTML = strip; }
   if (!el.classList.contains('on')) el.classList.add('on');
 }
@@ -267,7 +268,8 @@ function tick() {
   promoTick(s);
   const voting = t.status === 'finished' && t.rematch && t.rematch.state === 'voting';
   const live = (['scheduled', 'lobby', 'live'].includes(t.status) || voting) && t.ends_at;
-  $('clock').textContent = live || t.status === 'paused' ? mmss(s) : '';
+  // Before the lobby opens the clock counts to the lobby opening, so say so.
+  $('clock').textContent = live || t.status === 'paused' ? (t.status === 'scheduled' ? 'Lobby opens in ' : '') + mmss(s) : '';
   $('clock').className = 'clock' + (s <= 5 && t.status === 'live' ? ' low' : '');
   // Keep the night moving even if every phone is closed.
   const key = t.phase + '/' + t.round + '/' + t.q + '/' + t.ends_at;

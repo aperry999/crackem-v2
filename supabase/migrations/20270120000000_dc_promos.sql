@@ -155,7 +155,9 @@ language sql stable security definer set search_path = public as $$
   select case
     when n.status in ('scheduled', 'lobby') then jsonb_build_object(
       'images', dc_promo_urls(n), 'every_secs', dc_set(n, 'dc_promo_every_secs'), 'show_secs', dc_set(n, 'dc_promo_show_secs'),
-      'cycle_from', greatest(n.created_at, n.starts_at - dc_set(n, 'dc_lobby_open_mins') * interval '1 minute'))
+      -- Before the lobby opens the TV may already be on: cycle from when the night was scheduled.
+      'cycle_from', case when n.status = 'scheduled' then n.created_at
+                         else greatest(n.created_at, n.starts_at - dc_set(n, 'dc_lobby_open_mins') * interval '1 minute') end)
     when n.status = 'live' and n.phase = 'break' then jsonb_build_object(
       'images', dc_promo_urls(n), 'every_secs', dc_set(n, 'dc_promo_every_secs'), 'show_secs', dc_set(n, 'dc_promo_show_secs'),
       'cycle_from', n.phase_ends_at - dc_set(n, 'dc_break_secs') * interval '1 second')
