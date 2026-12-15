@@ -466,7 +466,10 @@ function Final({ st }: { st: DcState }) {
         {st.badge_earned && <ThemedText themeColor="hop">Top 3 finish: it counts toward your Straight Face badge.</ThemedText>}
         {me.eligible === false && (
           <ThemedText type="small" themeColor="textSecondary">
-            Your check-in here wasn’t confirmed by the end of the night, so your score stays on the board but doesn’t take a place.
+            {st.staff
+              // Staff (Crackem admins) play for fun and never take a place, whatever their check-in.
+              ? 'You’re playing as Crackem staff, so your score stays on the board but doesn’t take a place.'
+              : 'Your check-in here wasn’t confirmed by the end of the night, so your score stays on the board but doesn’t take a place.'}
           </ThemedText>
         )}
       </Card>
