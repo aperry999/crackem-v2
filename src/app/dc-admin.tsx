@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
 
 import { DcAvatar } from '@/components/dc-avatar';
+import { Dot } from '@/components/dot-word';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { searchVenues, type SearchHit } from '@/lib/api';
@@ -27,7 +28,7 @@ export default function DcAdmin() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>STAFF · LIE·bation</Eyebrow>
+        <Eyebrow label="Staff · Liebation">STAFF · <Dot w="lie·bation" /></Eyebrow>
         <Title>Game nights</Title>
       </View>
       {open ? <NightControl id={open} onBack={() => setOpen(null)} /> : <Board onOpen={setOpen} />}
@@ -61,7 +62,7 @@ function Board({ onOpen }: { onOpen: (id: number) => void }) {
     <View style={{ gap: 12 }}>
       <Button label={scheduling ? 'Close' : 'Schedule a night'} kind={scheduling ? 'quiet' : 'primary'} onPress={() => setScheduling(!scheduling)} />
       {scheduling && <Schedule onDone={() => { setScheduling(false); load(); }} />}
-      <Button kind="quiet" label="Questions, prompts, words and settings ›" onPress={() => router.push('/dc-pool')} />
+      <Button kind="quiet" label="Liebrary, prompts, words and settings ›" onPress={() => router.push('/dc-pool')} />
       <Button kind="quiet" label="City league (every night's score) ›" onPress={() => router.push('/dc-league')} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         <Chip label="All cities" on={!market} onPress={() => setMarket(null)} />

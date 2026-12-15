@@ -66,20 +66,21 @@ export function Screen({ children, tabs = true, refreshControl }: {
   );
 }
 
-export function Eyebrow({ children }: { children: ReactNode }) {
+/** `label` is what screen readers say instead (e.g. the plain spelling of a dot word). */
+export function Eyebrow({ children, label }: { children: ReactNode; label?: string }) {
   return (
-    <ThemedText themeColor="amberInk" style={styles.eyebrow}>
+    <ThemedText themeColor="amberInk" style={styles.eyebrow} accessibilityLabel={label}>
       {children}
     </ThemedText>
   );
 }
 
-export function Title({ children }: { children: ReactNode }) {
-  return <ThemedText style={styles.title}>{children}</ThemedText>;
+export function Title({ children, label }: { children: ReactNode; label?: string }) {
+  return <ThemedText style={styles.title} accessibilityLabel={label} accessibilityRole="header">{children}</ThemedText>;
 }
 
-export function Heading({ children }: { children: ReactNode }) {
-  return <ThemedText style={styles.heading}>{children}</ThemedText>;
+export function Heading({ children, label }: { children: ReactNode; label?: string }) {
+  return <ThemedText style={styles.heading} accessibilityLabel={label}>{children}</ThemedText>;
 }
 
 // Every other card in a list gets the tinted background (alt) so neighbouring cards don't blur

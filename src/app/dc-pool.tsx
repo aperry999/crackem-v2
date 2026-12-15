@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, Switch, TextInput, View } from 'react-native';
 
+import { Dot } from '@/components/dot-word';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import {
@@ -18,11 +19,11 @@ export default function DcPool() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>STAFF · LIE·bation</Eyebrow>
-        <Title>{tab}</Title>
+        <Eyebrow label="Staff · Liebation">STAFF · <Dot w="lie·bation" /></Eyebrow>
+        {tab === 'Questions' ? <Title label="Liebrary"><Dot w="lie·brary" /></Title> : <Title>{tab}</Title>}
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {TABS.map((t) => <Chip key={t} label={t} on={tab === t} onPress={() => setTab(t)} />)}
+        {TABS.map((t) => <Chip key={t} label={t === 'Questions' ? 'Liebrary' : t} on={tab === t} onPress={() => setTab(t)} />)}
       </View>
       {tab === 'Questions' ? <Questions /> : tab === 'Prompts' ? <Prompts /> : tab === 'Words' ? <Words /> : <Settings />}
     </Screen>
