@@ -65,7 +65,7 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Crackem uses the camera only if you choose to take a selfie when you join a Don't Crack game night. The photo is shown on the TV in that room that night and deleted within 24 hours.",
+          "cameraPermission": "Crackem uses the camera only if you choose to take a selfie when you join a Liebation game night. The photo is shown on the TV in that room that night and deleted within 24 hours.",
           "photosPermission": false,
           "microphonePermission": false
         }

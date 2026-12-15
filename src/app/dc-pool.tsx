@@ -18,7 +18,7 @@ export default function DcPool() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>STAFF · DON’T CRACK</Eyebrow>
+        <Eyebrow>STAFF · LIE·bation</Eyebrow>
         <Title>{tab}</Title>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>

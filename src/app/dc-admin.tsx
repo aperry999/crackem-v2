@@ -27,7 +27,7 @@ export default function DcAdmin() {
   return (
     <Screen tabs={false}>
       <View style={{ gap: 4 }}>
-        <Eyebrow>STAFF · DON’T CRACK</Eyebrow>
+        <Eyebrow>STAFF · LIE·bation</Eyebrow>
         <Title>Game nights</Title>
       </View>
       {open ? <NightControl id={open} onBack={() => setOpen(null)} /> : <Board onOpen={setOpen} />}
