@@ -452,6 +452,18 @@ export async function placeTestVenue(lat: number, lon: number) {
   return unwrap(await supabase.rpc('admin_place_test_venue', { p_lat: lat, p_lon: lon, p_tz: tz })) as string;
 }
 
+/** Staff: emails that can see your test brewery (and play Liebation there). Matched to the sign-in email. */
+export type TestTester = { email: string; added_at: string; signed_up: boolean };
+export async function testTesters() {
+  return unwrap(await supabase.rpc('admin_test_testers')) as TestTester[];
+}
+export async function addTestTester(email: string) {
+  return unwrap(await supabase.rpc('admin_add_test_tester', { p_email: email })) as { ok: boolean; email?: string; reason?: string };
+}
+export async function removeTestTester(email: string) {
+  return unwrap(await supabase.rpc('admin_remove_test_tester', { p_email: email })) as boolean;
+}
+
 /** Opening splash: brewery count, the quote list, and a message that replaces the quote when set. */
 export type SplashInfo = { breweries: number; quotes: string[]; message: string | null; trivia?: { week_of: string; theme: string }[] | null };
 export async function splashInfo() {
