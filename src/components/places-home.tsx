@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Card, TierBadge, VenueLogo } from '@/components/ui';
-import { homePlaces, incentiveStatus, type HomePlace, type Incentive } from '@/lib/api';
+import { eventReadStatus, flagOn, homePlaces, incentiveStatus, requestEventReads, type HomePlace, type Incentive } from '@/lib/api';
 import { IncentivePill } from '@/components/incentive';
 import { clock, isOnNow, miles } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels } from '@/lib/group-fit';
@@ -30,6 +30,49 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [coords, reload]);
+
+  // On-demand events (flag on_demand_events): once the list is on screen, ask for reads of the
+  // nearest breweries with no recent read, mark those cards "Checking for events", and poll
+  // until each read finishes (up to 3 minutes), reloading the list when one finds events.
+  const [reading, setReading] = useState<Set<string>>(new Set());
+  const [found, setFound] = useState<Map<string, number>>(new Map());
+  const listed = places !== null;
+  useEffect(() => {
+    if (!listed) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    (async () => {
+      try {
+        if (!(await flagOn('on_demand_events'))) return;
+        const ids = await requestEventReads(coords.lat, coords.lon);
+        if (stop || ids.length === 0) return;
+        let left = new Set(ids);
+        setReading(new Set(left));
+        let tries = 0;
+        const poll = async () => {
+          if (stop) return;
+          tries += 1;
+          try {
+            const st = await eventReadStatus([...left]);
+            const done = st.filter((x) => x.done);
+            if (done.length) {
+              setFound((m) => { const n = new Map(m); done.forEach((x) => n.set(x.venue_id, x.found ?? 0)); return n; });
+              done.forEach((x) => left.delete(x.venue_id));
+              left = new Set(left);
+              setReading(new Set(left));
+              if (done.some((x) => (x.found ?? 0) > 0)) {
+                homePlaces(coords.lat, coords.lon, { kids: false, dog: false }).then((p) => { if (!stop) setPlaces(p); }).catch(() => {});
+              }
+            }
+          } catch { /* try again next tick */ }
+          if (left.size && tries < 36) timer = setTimeout(poll, 5000);
+          else setReading(new Set());
+        };
+        timer = setTimeout(poll, 4000);
+      } catch { /* the list already shows; reads are extra */ }
+    })();
+    return () => { stop = true; if (timer) clearTimeout(timer); };
+  }, [listed, coords, reload]);
 
   // Back from redeeming: the card turns red without a full reload.
   useFocusEffect(useCallback(() => {
@@ -66,7 +109,8 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
       </View>
       {shown.length === 0 && <ThemedText themeColor="textSecondary">No food posted nearby yet today.</ThemedText>}
       {shown.map(({ p, food }, i) => (
-        <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} inc={incentives.get(p.venue_id)} />
+        <PlaceCard key={p.venue_id} p={p} food={food} now={now} alt={i % 2 === 1} inc={incentives.get(p.venue_id)}
+          reading={reading.has(p.venue_id)} found={found.get(p.venue_id)} />
       ))}
       <AddBreweryLink />
     </View>
@@ -76,7 +120,9 @@ export function PlacesHome({ coords, reload }: { coords: Coords; reload: number 
 const foodOf = (p: HomePlace) =>
   p.food_title ? { title: p.food_title, starts_at: p.food_starts_at, ends_at: p.food_ends_at } : null;
 
-function PlaceCard({ p, food, now, alt, inc }: { p: HomePlace; food: ReturnType<typeof foodSummary>; now: Date; alt: boolean; inc?: Incentive }) {
+function PlaceCard({ p, food, now, alt, inc, reading, found }: {
+  p: HomePlace; food: ReturnType<typeof foodSummary>; now: Date; alt: boolean; inc?: Incentive; reading?: boolean; found?: number;
+}) {
   const drinks = drinkBadges(p.group_fit);
   const labels = groupLabels(p.group_fit, now);
   const closingSoon = p.closes_at && new Date(p.closes_at).getTime() - now.getTime() < 45 * 60e3;
@@ -110,6 +156,14 @@ function PlaceCard({ p, food, now, alt, inc }: { p: HomePlace; food: ReturnType<
       {p.event_title && (
         <ThemedText type="small" themeColor="amberInk">
           {eventOn ? 'On now: ' : p.event_starts_at ? `${clock(p.event_starts_at)}: ` : 'Today: '}{p.event_title}
+        </ThemedText>
+      )}
+      {!p.event_title && reading && (
+        <ThemedText type="small" themeColor="textSecondary">Checking for events…</ThemedText>
+      )}
+      {!p.event_title && !reading && found !== undefined && (
+        <ThemedText type="small" themeColor={found > 0 ? 'amberInk' : 'textSecondary'}>
+          {found > 0 ? `${found} upcoming ${found === 1 ? 'event' : 'events'} found` : 'No events found online'}
         </ThemedText>
       )}
       {drinks.length > 0 && <ThemedText type="small" themeColor="textSecondary">{drinks.join(' · ')}</ThemedText>}

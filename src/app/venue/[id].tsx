@@ -185,7 +185,11 @@ export default function VenueScreen() {
 
       <View style={{ gap: 8 }}>
         <Heading>Today</Heading>
-        {tonight.length === 0 && <ThemedText themeColor="textSecondary">Nothing posted for today.</ThemedText>}
+        {tonight.length === 0 && (
+          <ThemedText themeColor="textSecondary">
+            {events.length === 0 && venue.events_read_at ? 'No events found online.' : 'Nothing posted for today.'}
+          </ThemedText>
+        )}
         {tonight.map((e) => <EventLine key={e.id} e={e} />)}
       </View>
       {week.length > 0 && (
