@@ -42,6 +42,7 @@ export type DcState = {
   winner?: string | null; title?: string | null; top?: { place: number; name: string; score: number }[];
   best_lie?: { text: string; fooled: number } | null; badge_earned?: boolean | null;
   rematch?: DcRematch | null; rematch_of?: number | null; after_dark_requested?: boolean;
+  league?: { market: string; rank: number; of: number } | null;
 };
 /** The "Play again?" vote after the final screen. */
 export type DcRematch = {
@@ -281,4 +282,23 @@ export function parseQuestionCsv(text: string): Partial<DcQuestion>[] {
     family_safe: !/^(n|no|false|0)$/i.test(col(r, 'family_safe', 'family')),
     status: 'draft' as const,
   })).filter((x) => x.question && x.answer);
+}
+
+// City league ------------------------------------------------------------------------------------
+export type DcLeagueMarket = { id: string; name: string; months: string[] };
+export type DcLeague = {
+  market: string; month: string; shown: boolean; final?: boolean; need: number; have?: number; min_nights?: number;
+  breweries?: { venue_id: string; name: string; score: number; rank: number | null; nights: number; champion: boolean }[];
+  players?: { name: string; score: number; rank: number; nights: number; champion: boolean; me: boolean }[];
+  me?: { rank: number; score: number; nights: number; of: number } | null;
+  nights?: {
+    night_id: number; venue: string; date: string; eligible: number | null; questions: number | null; score: number | null;
+    counted: boolean | null; why_not: string | null; top: { name: string; score: number; per_q: number }[] | null;
+  }[] | null;
+};
+export async function dcLeagueMarkets() {
+  return (unwrap(await supabase.rpc('dc_league_markets')) ?? []) as DcLeagueMarket[];
+}
+export async function dcLeagueStandings(market: string, month: string | null) {
+  return unwrap(await supabase.rpc('dc_league_standings', { p_market: market, p_month: month })) as DcLeague;
 }

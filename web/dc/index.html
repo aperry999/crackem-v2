@@ -144,6 +144,12 @@ function qr() {
   return '<div class="card"><div style="font-size:3vh;font-weight:800;margin-bottom:1.4vh">Play on your phone</div><div class="qr"><img src="../tv/qr-get.svg" alt="QR code to get the Crackem app"></div>' +
     '<div class="muted" style="margin-top:1.2vh">Get Crackem, open this brewery and tap Join. Your phone needs to be here, with location on.</div></div>';
 }
+function league(l, venue) {
+  if (!l || !l.shown || !l.top || !l.top.length) return '';
+  return '<div class="card" style="margin-top:2vh;font-size:3vh"><b>This month in ' + esc(l.market) + ':</b> ' +
+    (l.rank ? esc(venue) + ' #' + l.rank : esc(venue) + ' not ranked yet') +
+    '<div class="muted" style="margin-top:.6vh">' + l.top.map((x) => ['🥇', '🥈', '🥉'][x.rank - 1] + ' ' + esc(x.name)).join(' · ') + '</div></div>';
+}
 function rematch(r) {
   if (!r) return '';
   if (r.state === 'declined') return '<div class="big" style="margin:2vh 0">Thanks for playing!</div>';
@@ -153,13 +159,14 @@ function rematch(r) {
 }
 function render() {
   const live = t.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(t.phase);
-  $('eyebrow').textContent = 'LIE·bation · ' + t.venue.toUpperCase() + (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
+  $('eyebrow').textContent = 'LIE·bation · ' + t.venue.toUpperCase() + (t.league && t.league.reigning ? ' · 👑 REIGNING CHAMPION' : '') +
+    (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
   let h = '';
   if (t.status === 'cancelled') h = '<h1>Tonight’s game night was cancelled.</h1>';
   else if (t.status === 'finished') {
     h = '<div class="lbl">' + esc(t.title || 'FINAL') + '</div><div class="podium">' +
       (t.top || []).map((p) => '<div>' + ['🥇', '🥈', '🥉'][p.place - 1] + ' ' + esc(p.name) + ' · ' + p.score.toLocaleString() + '</div>').join('') + '</div>' +
-      rematch(t.rematch) +
+      rematch(t.rematch) + league(t.league, t.venue) +
       '<div class="grid"><div class="card">' + board(t.leaderboard) + '</div>' + qr() + '</div>';
   } else if (t.status === 'scheduled' || t.status === 'lobby') {
     h = '<div class="big" style="margin-bottom:2vh">Welcome to Liebation at ' + esc(t.venue) + '</div>' +
@@ -167,7 +174,7 @@ function render() {
       '<h1 style="margin-top:3vh">' + t.players + (t.players === 1 ? ' player' : ' players') + ' in</h1>' +
       (t.people ? '<div class="wall" style="margin-top:2vh;max-height:40vh">' + t.people.map((p) => '<div class="p">' + face(p.name, p.photo, 13) + '<div class="nm">' + esc(p.name) + '</div></div>').join('') + '</div>'
                 : '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>') +
-      (t.promo ? '<div class="card" style="margin-top:3vh;font-size:3vh">' + esc(t.promo) + '</div>' : '') + '</div>' +
+      (t.promo ? '<div class="card" style="margin-top:3vh;font-size:3vh">' + esc(t.promo) + '</div>' : '') + league(t.league, t.venue) + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:2vh"><div class="card"><div style="font-size:3vh;font-weight:800">How to play</div>' +
       '<div class="muted">Everyone writes a fake answer. Then pick the real one. 1,000 points for the truth, 500 for every player your lie fools.</div></div>' + qr() + '</div></div>';
   } else if (t.status === 'paused') {

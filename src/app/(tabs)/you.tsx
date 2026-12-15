@@ -6,6 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { breweriesSupported, deleteMyAccount, myBoardName, nicknameAvailable, setBoardName, type BoardName, flagOn, isAdmin, myBadges, placeTestVenue, sendCode, verifyCode, yearInReview, type MyBadges, type YearReview } from '@/lib/api';
 import { BadgeCap } from '@/components/badge-cap';
+import { dcLeagueMarkets } from '@/lib/dontcrack';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 
 import { supabase } from '@/lib/supabase';
@@ -78,7 +79,9 @@ function Account({ email }: { email: string }) {
   const [admin, setAdmin] = useState(false);
   const [year, setYear] = useState<YearReview | null>(null);
   const [badges, setBadges] = useState<MyBadges | null>(null);
+  const [league, setLeague] = useState(false);
   useFocusEffect(useCallback(() => {
+    dcLeagueMarkets().then((m) => setLeague(m.length > 0)).catch(() => {});
     myBadges().then(setBadges).catch(() => {});
     isAdmin().then(setAdmin);
     yearInReview().then(setYear).catch(() => {});
@@ -94,6 +97,7 @@ function Account({ email }: { email: string }) {
       </Card>
       {badges && <BadgesRow b={badges} />}
       {year && year.visits > 0 && <YearCard y={year} />}
+      {league && <Button kind="quiet" label="Liebation city league ›" onPress={() => router.push('/dc-league')} />}
       <BoardNameSetting />
       <Settings />
       {plusOn && <Button kind="quiet" label="Crackem Plus ›" onPress={() => router.push('/plus')} />}

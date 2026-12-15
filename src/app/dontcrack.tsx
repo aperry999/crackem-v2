@@ -474,6 +474,14 @@ function Final({ st, left, reload }: { st: DcState; left: number; reload: () => 
           </ThemedText>
         )}
       </Card>
+      {st.league && (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/dc-league')}>
+          <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+            <ThemedText style={{ fontWeight: 800 }}>This month in {st.league.market}: #{st.league.rank} of {st.league.of}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">Your best 3 nights count. See the city league ›</ThemedText>
+          </Card>
+        </Pressable>
+      )}
       {st.leaderboard && <Board rows={st.leaderboard} />}
       <Button kind="quiet" label="Close" onPress={() => router.back()} />
     </View>
