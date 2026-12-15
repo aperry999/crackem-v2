@@ -857,6 +857,226 @@ check("the final board leaves out the leaver", all(x["name"] != "LV2 S." for x i
 r = db.v("select dc_join(%s,%s,%s,null)", (nid, lat, lon), uid=lu[2])
 check("no rejoining once the night is over", r["ok"] is False and r["reason"] == "over", str(r))
 
+
+# Rematch -----------------------------------------------------------------------------------------
+print("== Rematch after the final screen")
+for k, v_ in (("dc_rematch_on", 1), ("dc_rematch_window_secs", 600), ("dc_rematch_decide_secs", 300), ("dc_rematch_min_yes", 5),
+              ("dc_rematch_rounds", 3), ("dc_rematch_max", 1), ("dc_after_dark_rematch", 0)):
+    db.q("insert into app_config (key, value) values (%s, %s) on conflict (key) do update set value = excluded.value", (k, str(v_)))
+add_q("general", 200)
+add_q("general", 60, family=False)
+
+
+def start_night(vid, users, lat, lon):
+    nid = schedule(vid)
+    db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+    assert all(x["ok"] for x in join(nid, users, lat, lon))
+    for u in users:
+        confirm_checkin(u, vid)
+    db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+    assert night(nid)["status"] == "live", night(nid)
+    return nid
+
+
+def vote(nid, users, yes=True, ad=None):
+    return [db.v("select dc_rematch_vote(%s,%s,%s)", (nid, yes, ad), uid=u) for u in users]
+
+
+def to_decision(nid):
+    db.now = to_dt(night(nid)["phase_ends_at"])
+    return advance(nid)
+
+
+def set_hours(vid, open_t, close_t):
+    hrs = {d: [[open_t, close_t]] for d in ("sun", "mon", "tue", "wed", "thu", "fri", "sat")}
+    db.q("update venues set hours = %s where id = %s", (json.dumps(hrs), vid))
+
+
+# A: 5 yes votes, no hours known -> rematch with the yes voters, photos queued for copying.
+vid, lat, lon = make_venue("dcsim_orl")
+ru = make_users(8, "rm")      # ru[0..4] yes, ru[5] no, ru[6] leaves mid-game, ru[7] outsider
+nid = start_night(vid, ru[:7], lat, lon)
+code = night(nid)["room_code"]
+for u in (ru[0], ru[1]):
+    upload(nid, u)
+    assert db.v("select dc_set_photo(%s)", (nid,), uid=u)["ok"]
+pid = db.v("select id from dc_prompts where active order by sort, id limit 1")
+left = {"done": False}
+
+
+def rm_leave(n):
+    if not left["done"] and n["phase"] == "write" and n["round_no"] == 1 and n["q_no"] == 2:
+        db.v("select dc_leave(%s)", (nid,), uid=ru[6]); left["done"] = True
+
+
+# Prompt answered before round 3 (set on round 1, so the rematch must ask for a new one).
+assert db.v("select dc_set_prompt(%s,%s,'Lion tamer')", (nid, pid), uid=ru[0])["ok"]
+n = run_night(nid, ru[:7], write_skip=0, on_phase=rm_leave)
+finished_at = db.now
+check("rematch: the finished night opens a rematch vote", n["status"] == "finished" and n["rematch_state"] == "voting", str(n["rematch_state"]))
+check("  ...decision point is window - decide secs (5 min) after the final screen",
+      abs((to_dt(n["phase_ends_at"]) - finished_at).total_seconds() - 300) < 1
+      and abs((to_dt(n["rematch_ends_at"]) - finished_at).total_seconds() - 600) < 1, str((n["phase_ends_at"], n["rematch_ends_at"])))
+r = vote(nid, ru[:5]) + vote(nid, [ru[5]], yes=False)
+check("rematch: players vote Play again? Yes/No", all(x["ok"] for x in r), str(r))
+r = vote(nid, [ru[6]])[0]
+check("rematch: a player who left can't vote", r["ok"] is False and r["reason"] == "not_joined", str(r))
+r = vote(nid, [ru[7]])[0]
+check("rematch: someone who didn't play can't vote", r["ok"] is False and r["reason"] == "not_joined", str(r))
+tv = db.v("select dc_tv(%s)", (code,))
+check("TV shows the winners and the live rematch count", tv["rematch"]["yes"] == 5 and tv["rematch"]["state"] == "voting" and len(tv["top"]) >= 1,
+      str(tv.get("rematch")))
+st = state(nid, ru[5])
+check("phone shows the vote, its own answer and the count", st["rematch"]["my_vote"] is False and st["rematch"]["can_vote"] is True
+      and st["rematch"]["yes"] == 5 and st["rematch"]["need"] == 5, str(st["rematch"]))
+db.now = finished_at + timedelta(seconds=299)
+check("no decision before the decision point", advance(nid) == "not_yet")
+sent_before = db.v("select count(*) from net.sent where url like '%%dc-photo-copy%%'")
+check("5 yes votes create a rematch", to_decision(nid) == "rematch_created")
+p = night(nid)
+rid = p["rematch_night_id"]
+rn = night(rid)
+check("  ...new night: parent, same venue, mode and room code, 3 rounds, free, lobby until the window ends",
+      rn["parent_night_id"] == nid and rn["root_night_id"] == nid and rn["venue_id"] == vid and rn["mode"] == "family"
+      and rn["room_code"] == code and rn["rounds"] == 3 and rn["no_charge"] is True and rn["status"] == "lobby"
+      and to_dt(rn["phase_ends_at"]) == to_dt(p["rematch_ends_at"]), str(rn))
+joined = {r_[0]: r_[1] for r_ in db.q("select user_id::text, join_method from dc_players where night_id=%s", (rid,))}
+check("  ...every yes voter is joined, nobody else", set(joined) == set(ru[:5]) and set(joined.values()) == {"rematch"}, str(joined))
+sent = db.q("select body from net.sent where url like '%%dc-photo-copy%%'")
+check("  ...photo copy is requested for the new night", len(sent) == sent_before + 1 and sent[-1][0]["night"] == rid, str(sent[-1:]))
+jobs = db.v("select dc_rematch_photo_jobs(%s)", (rid,))
+check("  ...photo jobs: the yes voters who had a photo, to the new night's path",
+      sorted(j["user_id"] for j in jobs) == sorted([ru[0], ru[1]]) and all(j["to"] == f"{rid}/{j['user_id']}.jpg" and j["from"] == f"{nid}/{j['user_id']}.jpg" for j in jobs),
+      str(jobs))
+for j in jobs:   # what dc-photo-copy does through the Storage API
+    db.q("insert into storage.objects (bucket_id, name, owner) values ('dc-photos', %s, %s)", (j["to"], j["user_id"]))
+    db.q("select dc_rematch_photo_done(%s,%s)", (rid, j["user_id"]))
+keys = db.q("select user_id::text, photo_key from dc_players where night_id=%s and photo_path is not null", (rid,))
+check("  ...copied photos show in the rematch", len(keys) == 2 and all(k_[1] for k_ in keys) and db.v("select dc_rematch_photo_jobs(%s)", (rid,)) == [], str(keys))
+tv = db.v("select dc_tv(%s)", (code,))
+check("TV on the same room code moves to the rematch lobby", tv["night_id"] == rid and tv["status"] == "lobby" and len(tv["people"]) == 5, str(tv.get("night_id")))
+st = state(nid, ru[0])
+check("old night tells yes voters they're in the rematch", st["rematch"]["state"] == "created" and st["rematch"]["night_id"] == rid
+      and st["rematch"]["in_rematch"] is True, str(st["rematch"]))
+r = db.v("select dc_rematch_vote(%s,true,null)", (nid,), uid=ru[5])
+check("voting is closed after the decision", r["ok"] is False and r["reason"] == "closed", str(r))
+st = state(rid, ru[0])
+check("rematch lobby asks for a new prompt: tonight's answer isn't offered", pid not in [x["id"] for x in st["prompts"]] and st["rematch_of"] == nid,
+      str([x["id"] for x in st["prompts"]][:5]))
+r = db.v("select dc_set_prompt(%s,%s,'Lion tamer')", (rid, pid), uid=ru[0])
+check("  ...and the same prompt is refused", r["ok"] is False and r["reason"] == "answered_tonight", str(r))
+pid2 = st["prompts"][0]["id"]
+check("  ...a different prompt is fine", db.v("select dc_set_prompt(%s,%s,'Juggler')", (rid, pid2), uid=ru[0])["ok"] is True)
+r = db.v("select dc_join(%s,%s,%s,null)", (rid, lat, lon), uid=ru[7])
+check("others in the room can join the rematch lobby", r["ok"] is True, str(r))
+db.now = to_dt(night(rid)["phase_ends_at"]); advance(rid)
+rn = night(rid)
+check("rematch starts when the timer hits zero, straight into round 1 question 1",
+      rn["status"] == "live" and rn["round_no"] == 1 and rn["q_no"] == 1 and rn["phase"] == "write", str((rn["status"], rn["phase"], rn["round_no"])))
+rn = run_night(rid, ru[:5] + [ru[7]], write_skip=0)
+pl = db.q("select place from dc_players where night_id=%s and place is not null order by place", (rid,))
+check("rematch has its own winner and places", rn["status"] == "finished" and rn["winner_user_id"] is not None
+      and [x[0] for x in pl] == list(range(1, len(pl) + 1)) and len(pl) >= 5, str(pl))
+check("  ...and its own badges for the top 3", db.v("select count(distinct ub.user_id) from user_badges ub join dc_players p on p.user_id = ub.user_id "
+      "where p.night_id = %s and p.place <= 3", (rid,)) >= 1)
+check("  ...and played 3 rounds of 5", db.v("select count(*) from dc_night_questions where night_id=%s", (rid,)) == 15)
+b = db.q("select amount_cents, player_count, no_charge from dc_bills where night_id=%s", (rid,))
+check("rematch bill is $0, counts nobody, marked no charge", b == [(0, 0, True)], str(b))
+check("a second rematch is never offered", rn["rematch_state"] is None, str(rn["rematch_state"]))
+check("  ...and only one rematch exists for the night", db.v("select count(*) from dc_nights where root_night_id=%s", (nid,)) == 1)
+rng = (finished_at - timedelta(minutes=1), db.now + timedelta(minutes=1))
+k = db.v("select admin_kpis(%s, %s)", rng)
+cnt = db.q("select count(*) filter (where n.parent_night_id is null), count(*) filter (where n.id = %s) from dc_nights n join venues v on v.id=n.venue_id "
+           "where v.test_owner is null and n.status='finished' and n.finished_at >= %s and n.finished_at < %s", (rid,) + rng)[0]
+check("rematch isn't counted as a night in the weekly numbers", cnt[1] == 1 and k["dc_nights"] == cnt[0], str((k["dc_nights"], cnt)))
+
+# B: 4 yes votes -> thanks for playing.
+vid, lat, lon = make_venue("dcsim_orl")
+bu = make_users(5, "rb")
+nid = start_night(vid, bu, lat, lon)
+n = run_night(nid, bu, write_skip=0)
+vote(nid, bu[:4])
+check("4 yes votes end the night", to_decision(nid) == "rematch_declined")
+n = night(nid)
+tv = db.v("select dc_tv(%s)", (n["room_code"],))
+check("  ...TV and phones show Thanks for playing", n["rematch_state"] == "declined" and n["rematch_reason"] == "not_enough"
+      and tv["rematch"]["state"] == "declined" and state(nid, bu[0])["rematch"]["state"] == "declined" and n["rematch_night_id"] is None, str(n["rematch_state"]))
+check("  ...no new night", db.v("select count(*) from dc_nights where parent_night_id=%s", (nid,)) == 0)
+check("  ...and nothing more to advance", advance(nid) == "finished")
+
+# C: a rematch that would run past closing is blocked; D: one that ends in time goes ahead.
+def local_time(vid, t):
+    return db.v("select to_char(%s::timestamptz at time zone venue_tz(%s), 'HH24:MI')", (t, vid))
+
+
+for case in ("closing", "open"):
+    vid, lat, lon = make_venue("dcsim_orl")
+    cu = make_users(5, "rc" if case == "closing" else "rd")
+    nid = start_night(vid, cu, lat, lon)
+    run_night(nid, cu, write_skip=0)
+    start = to_dt(night(nid)["rematch_ends_at"])
+    # The rematch runs 50 min (3 rounds of 5 x 2 min + two 10-min breaks).
+    close = start + (timedelta(minutes=30) if case == "closing" else timedelta(minutes=90))
+    set_hours(vid, local_time(vid, start - timedelta(hours=3)), local_time(vid, close))
+    vote(nid, cu)
+    r = to_decision(nid)
+    if case == "closing":
+        check("a rematch that would run past closing is blocked", r == "rematch_declined" and night(nid)["rematch_reason"] == "closing", r)
+    else:
+        check("a rematch that ends before closing goes ahead", r == "rematch_created", r)
+
+# After dark rematch.
+db.q("update app_config set value='1' where key='dc_after_dark_rematch'")
+emails0 = db.v("select count(*) from sent_test where subject like 'Approve an After dark%%'")
+ad = {}
+for case in ("one_no", "no_approval", "approved"):
+    vid, lat, lon = make_venue("dcsim_orl")
+    au = make_users(6, "ad")
+    nid = start_night(vid, au, lat, lon)
+    run_night(nid, au, write_skip=0)
+    if case == "one_no":
+        vote(nid, au[:4], ad=True); vote(nid, [au[4]], ad=False)
+        st = state(nid, au[0])
+        ad["offered"] = st["rematch"]["after_dark_allowed"] is True and st["rematch"]["my_after_dark"] is True
+    else:
+        vote(nid, au[:5], ad=True)
+    vote(nid, [au[5]], yes=False, ad=True)   # a No voter's After dark answer doesn't count
+    assert to_decision(nid) == "rematch_created"
+    rid = night(nid)["rematch_night_id"]
+    ad[case] = night(rid)
+    if case == "approved":
+        ad["outsider"] = db.v("select dc_approve_after_dark(%s,true)", (rid,), uid=ADMIN)
+        ad["approved_mode"] = night(rid)["mode"]
+    db.now = to_dt(night(rid)["phase_ends_at"]); advance(rid)
+    ad[case + "_live"] = night(rid)
+check("After dark: yes voters are asked when it's switched on and the night is Family", ad.get("offered") is True)
+check("one No blocks After dark (no request, stays Family)", ad["one_no"]["ad_requested"] is False and ad["one_no_live"]["mode"] == "family"
+      and ad["one_no_live"]["status"] == "live")
+check("all yes -> approval requested from staff by email", ad["no_approval"]["ad_requested"] is True
+      and db.v("select count(*) from sent_test where subject like 'Approve an After dark%%'") - emails0 == 2)
+check("After dark without approval stays Family", ad["no_approval_live"]["mode"] == "family" and ad["no_approval_live"]["status"] == "live")
+check("staff approval before the start makes it After dark", (ad.get("outsider") or {}).get("ok") is True and ad["approved_mode"] == "after_dark"
+      and ad["approved_live"]["mode"] == "after_dark", str(ad.get("outsider")))
+r = db.v("select dc_approve_after_dark(%s,true)", (ad["approved"]["id"],), uid=ADMIN)
+check("  ...can't approve once it has started", r["ok"] is False and r["reason"] == "started", str(r))
+fam = db.v("""select bool_and(q.family_safe) from dc_night_questions nq join dc_questions q on q.id = nq.question_id
+               where nq.night_id = %s""", (ad["no_approval"]["id"],))
+check("  ...a Family rematch only gets family-safe questions so far", fam in (True, None), str(fam))
+db.q("update app_config set value='0' where key='dc_after_dark_rematch'")
+
+# Rematches switched off for a night.
+vid, lat, lon = make_venue("dcsim_orl")
+ou = make_users(3, "ro")
+tz = db.v("select venue_tz(%s)", (vid,))
+local = db.v("select (%s::timestamptz at time zone %s)::timestamp", (db.now + timedelta(minutes=10), tz))
+nid = db.v("select dc_schedule_night(array[%s], %s, 'family', null, false, false)", (vid, local), uid=ADMIN)["ids"][0]
+check("schedule form: Allow rematches off is saved", night(nid)["rematch_allowed"] is False)
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, ou, lat, lon)
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+n = run_night(nid, ou, write_skip=0)
+check("  ...and that night offers no rematch", n["status"] == "finished" and n["rematch_state"] is None and state(nid, ou[0])["rematch"] is None)
+
 db.q("update app_config set value='45' where key='dc_write_secs'")
 db.q("update app_config set value='1000' where key='dc_pts_truth'")
 

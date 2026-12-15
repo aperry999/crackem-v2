@@ -11,7 +11,7 @@ import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { searchVenues, type SearchHit } from '@/lib/api';
 import { dcHidePhoto, usePhotoUrls } from '@/lib/dcphotos';
 import {
-  dcAdminNight, dcAdminNights, dcHideFake, dcSchedule, dcStaff, type DcAdminNight,
+  dcAdminLists, dcAdminNight, dcAdminNights, dcApproveAfterDark, dcHideFake, dcSchedule, dcStaff, type DcAdminNight,
 } from '@/lib/dontcrack';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -72,20 +72,28 @@ function Board({ onOpen }: { onOpen: (id: number) => void }) {
       </View>
       {rows === null ? <ThemedText>Loading…</ThemedText> : null}
       {current.length > 0 && <Heading>Now and upcoming</Heading>}
-      {current.map((r) => <NightRow key={r.id} r={r} onPress={() => onOpen(r.id)} />)}
+      {current.map((r) => <NightRow key={r.id} r={r} onPress={() => onOpen(r.id)} reload={load} />)}
       {history.length > 0 && <Heading>History</Heading>}
-      {history.map((r) => <NightRow key={r.id} r={r} onPress={() => onOpen(r.id)} />)}
+      {history.map((r) => <NightRow key={r.id} r={r} onPress={() => onOpen(r.id)} reload={load} />)}
       {rows && !shown.length && <ThemedText themeColor="textSecondary">No nights match.</ThemedText>}
     </View>
   );
 }
 
-function NightRow({ r, onPress }: { r: DcAdminNight; onPress: () => void }) {
+function NightRow({ r, onPress, reload }: { r: DcAdminNight; onPress: () => void; reload: () => void }) {
   const live = r.status === 'live' || r.status === 'paused';
+  async function approve(ok: boolean) {
+    try {
+      const res = await dcApproveAfterDark(r.id, ok);
+      if (!res.ok) Alert.alert('Not done', res.reason === 'started' ? 'The rematch has already started.' : 'Nothing to approve.');
+      reload();
+    } catch (e) { Alert.alert('Couldn’t do that', e instanceof Error ? e.message : String(e)); }
+  }
   return (
+    <View style={{ gap: 6 }}>
     <Pressable accessibilityRole="button" onPress={onPress}>
       <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}>
-        <ThemedText style={{ fontWeight: 800 }}>{r.venue} · {r.market}</ThemedText>
+        <ThemedText style={{ fontWeight: 800 }}>{r.venue} · {r.market}{r.rematch_of ? ' · rematch' : ''}</ThemedText>
         <ThemedText type="small">{localTime(r.starts_at, r.tz)} · {r.mode === 'family' ? 'Family' : 'After Dark'} · code {r.room_code}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
           {r.status}{live ? ` · round ${r.round} q${r.q} · ${r.phase}` : ''} · {r.players} {r.players === 1 ? 'player' : 'players'}
@@ -94,6 +102,17 @@ function NightRow({ r, onPress }: { r: DcAdminNight; onPress: () => void }) {
         {r.problem && <ThemedText type="small" themeColor="brand">{r.problem}</ThemedText>}
       </Card>
     </Pressable>
+    {r.after_dark_requested && (
+      <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+        <ThemedText style={{ fontWeight: 700 }}>Every player who voted for this rematch asked for After dark.</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">It stays Family unless you approve before it starts.</ThemedText>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flex: 1 }}><Button label="Approve After dark" onPress={() => approve(true)} /></View>
+          <View style={{ flex: 1 }}><Button kind="quiet" label="Keep Family" onPress={() => approve(false)} /></View>
+        </View>
+      </Card>
+    )}
+    </View>
   );
 }
 
@@ -107,7 +126,11 @@ function Schedule({ onDone }: { onDone: () => void }) {
   const [mode, setMode] = useState<'family' | 'after_dark'>('family');
   const [promo, setPromo] = useState('');
   const [noCharge, setNoCharge] = useState(true);
+  const [rematch, setRematch] = useState(true);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {   // "Allow rematches" starts from the dc_rematch_on setting
+    dcAdminLists().then((l) => setRematch(l.settings.find((x) => x.key === 'dc_rematch_on')?.value !== '0')).catch(() => {});
+  }, []);
   useEffect(() => {
     if (q.trim().length < 2) return;
     const t = setTimeout(() => { searchVenues(q.trim()).then((h) => setHits(h.slice(0, 8))).catch(() => {}); }, 250);
@@ -118,7 +141,7 @@ function Schedule({ onDone }: { onDone: () => void }) {
   async function save() {
     setBusy(true);
     try {
-      const r = await dcSchedule(picked.map((p) => p.venue_id), `${date} ${time}`, mode, promo, noCharge);
+      const r = await dcSchedule(picked.map((p) => p.venue_id), `${date} ${time}`, mode, promo, noCharge, rematch);
       Alert.alert('Scheduled', `${r.ids.length} ${r.ids.length === 1 ? 'night' : 'nights'} added. Each brewery’s own time zone is used.`);
       onDone();
     } catch (e) { Alert.alert('Couldn’t schedule', e instanceof Error ? e.message : String(e)); }
@@ -152,6 +175,10 @@ function Schedule({ onDone }: { onDone: () => void }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
         <ThemedText nativeID="lbl-nc">No charge for this night</ThemedText>
         <Switch accessibilityLabelledBy="lbl-nc" value={noCharge} onValueChange={setNoCharge} trackColor={{ true: theme.amber }} />
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
+        <ThemedText nativeID="lbl-rm">Allow rematches</ThemedText>
+        <Switch accessibilityLabelledBy="lbl-rm" value={rematch} onValueChange={setRematch} trackColor={{ true: theme.amber }} />
       </View>
       <Button label={busy ? 'Saving…' : 'Schedule'} disabled={!ok || busy} onPress={save} />
     </Card>

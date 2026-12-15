@@ -41,6 +41,13 @@ export type DcState = {
   promo?: string | null; optins?: number; optin_goal?: number; prompts?: DcPrompt[] | null;
   winner?: string | null; title?: string | null; top?: { place: number; name: string; score: number }[];
   best_lie?: { text: string; fooled: number } | null; badge_earned?: boolean | null;
+  rematch?: DcRematch | null; rematch_of?: number | null; after_dark_requested?: boolean;
+};
+/** The "Play again?" vote after the final screen. */
+export type DcRematch = {
+  state: 'voting' | 'created' | 'declined'; reason: 'not_enough' | 'max' | 'closing' | null;
+  decide_at: string | null; starts_at: string | null; yes: number; need: number; night_id: number | null;
+  after_dark_allowed: boolean; can_vote: boolean; my_vote: boolean | null; my_after_dark: boolean | null; in_rematch: boolean;
 };
 export type DcVenueNight = { id: number; starts_at: string; status: DcState['status']; mode: DcState['mode']; joined: boolean; players: number };
 
@@ -68,6 +75,12 @@ export async function dcSubmitFake(nq: number, text: string) {
 export async function dcVote(nq: number, option: string) {
   return unwrap(await supabase.rpc('dc_vote', { p_nq: nq, p_option: option })) as { ok: boolean; reason?: string };
 }
+export async function dcRematchVote(night: number, yes: boolean, afterDark: boolean | null = null) {
+  return unwrap(await supabase.rpc('dc_rematch_vote', { p_night: night, p_yes: yes, p_after_dark: afterDark })) as { ok: boolean; reason?: string };
+}
+export async function dcApproveAfterDark(night: number, ok: boolean) {
+  return unwrap(await supabase.rpc('dc_approve_after_dark', { p_night: night, p_ok: ok })) as { ok: boolean; reason?: string };
+}
 export async function dcAdvance(night: number) {
   return unwrap(await supabase.rpc('dc_advance', { p_night: night })) as string;
 }
@@ -91,6 +104,8 @@ export const DC_REASON: Record<string, string> = {
   not_found: 'This game night isn’t available.',
   signed_out: 'Sign in on the You tab to play.',
   too_late: 'Round 3 has started, so prompts are closed.',
+  answered_tonight: 'You answered that one earlier tonight. Pick a different prompt.',
+  not_joined: 'Only players from this game can vote.',
 };
 
 /** Live state for one night: realtime first, a read every 10 s if the channel goes quiet, and a
@@ -154,7 +169,8 @@ export function useNight(night: number | null) {
       const ms = new Date(s.ends_at).getTime() - (Date.now() + offset.current);
       setLeft(Math.max(0, Math.ceil(ms / 1000)));
       const key = `${s.phase}/${s.round}/${s.q}/${s.ends_at}`;
-      if (ms <= 0 && advancing.current !== key && ['scheduled', 'lobby', 'live'].includes(s.status)) {
+      const due = ['scheduled', 'lobby', 'live'].includes(s.status) || (s.status === 'finished' && s.rematch?.state === 'voting');
+      if (ms <= 0 && advancing.current !== key && due) {
         advancing.current = key;
         // A small random delay so a full room doesn't all call in the same millisecond.
         setTimeout(() => { dcAdvance(night).catch(() => {}).finally(load); }, Math.random() * 600);
@@ -171,6 +187,7 @@ export type DcAdminNight = {
   id: number; venue: string; venue_id: string; market_id: string; market: string; starts_at: string; tz: string;
   status: DcState['status']; phase: DcState['phase']; round: number; q: number; ends_at: string | null; room_code: string;
   mode: DcState['mode']; problem: string | null; no_charge: boolean; players: number; bill_cents: number | null;
+  rematch_of?: number | null; after_dark_requested?: boolean;
 };
 export type DcQuestion = {
   id: number; kind: 'general' | 'local' | 'brewery'; venue_id: string | null; venue: string | null; market_id: string | null;
@@ -190,9 +207,9 @@ export async function dcAdminNight(id: number) {
     bill: { player_count: number; amount_cents: number; no_charge: boolean } | null;
   } | null;
 }
-export async function dcSchedule(venues: string[], localStart: string, mode: string, promo: string, noCharge: boolean) {
+export async function dcSchedule(venues: string[], localStart: string, mode: string, promo: string, noCharge: boolean, rematch: boolean) {
   return unwrap(await supabase.rpc('dc_schedule_night', {
-    p_venues: venues, p_local_start: localStart, p_mode: mode, p_promo: promo, p_no_charge: noCharge,
+    p_venues: venues, p_local_start: localStart, p_mode: mode, p_promo: promo, p_no_charge: noCharge, p_rematch: rematch,
   })) as { ok: boolean; ids: number[] };
 }
 export async function dcStaff(fn: 'dc_cancel_night' | 'dc_start_now' | 'dc_pause' | 'dc_resume', night: number) {
