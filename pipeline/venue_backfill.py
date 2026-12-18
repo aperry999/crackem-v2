@@ -275,7 +275,7 @@ def visible_len(html):
 
 def render(url):
     """(html, final url, None) from headless Chromium, or (None, None, error). Same robots.txt
-    rule and user agent as fetch(). Waits up to 15 s for enough visible text, not for network idle.
+    rule and user agent as fetch(). Waits up to 15 s for enough visible text that has stopped growing, not for network idle.
     CHROMIUM_PATH picks a browser binary when Playwright's own isn't installed; HTTPS_PROXY is
     passed to the browser, which doesn't read it by itself."""
     if not allowed(url):
@@ -296,13 +296,16 @@ def render(url):
                     page = browser.new_context(user_agent=UA).new_page()
                     t0 = time.time()
                     page.goto(url, wait_until="domcontentloaded", timeout=RENDER_WAIT_MS)
-                    left = max(1000, RENDER_WAIT_MS - int((time.time() - t0) * 1000))
-                    try:
-                        page.wait_for_function(
-                            "n => document.body && document.body.innerText.replace(/\\s+/g, ' ').trim().length >= n",
-                            arg=THIN_CHARS, timeout=left)
-                    except Exception:
-                        pass   # still thin after 15 s: take what's there
+                    # Enough text, and the text has stopped growing for a second (sites like
+                    # Suncreek draw the menu first and the hours a moment later). Not network idle.
+                    last, steady = -1, 0
+                    while (time.time() - t0) * 1000 < RENDER_WAIT_MS:
+                        n = page.evaluate("() => document.body ? document.body.innerText.replace(/\\s+/g, ' ').trim().length : 0")
+                        steady = steady + 1 if n == last else 0
+                        if n >= THIN_CHARS and steady >= 2:
+                            break
+                        last = n
+                        page.wait_for_timeout(500)
                     return page.content(), page.url, None
                 finally:
                     browser.close()
