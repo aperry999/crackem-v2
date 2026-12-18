@@ -161,6 +161,12 @@ def main():
     hidden = rpc(url, key, "hide_registry_copies", {}) or 0
     print(f"loaded {loaded} (the rest are already in a nightly city's registry); "
           f"{hidden} newly hidden as copies of registry venues")
+    # Screen the new import with the closed-venue rules (preview while auto_hide_venues is off),
+    # and bring back venues hidden only for having no website or Instagram that now have one.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import hide_rules
+    print(hide_rules.run(lambda name, body: rpc(url, key, name, body),
+                         f"none (this was the monthly Overture import: {loaded} venues loaded)"))
     return 0
 
 
