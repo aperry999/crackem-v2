@@ -52,7 +52,7 @@ export default function AddVenueScreen() {
   async function findAddress() {
     setBusy(true);
     try {
-      setAddrHits(await geocodeAddress(addr.trim()));
+      setAddrHits(await geocodeAddress(addr.trim(), coords));
     } catch {
       setAddrHits([]);
     } finally {
@@ -188,7 +188,7 @@ export default function AddVenueScreen() {
             placeholder="790 W Minneola Ave, Clermont FL" placeholderTextColor={theme.textSecondary}
             returnKeyType="search" onSubmitEditing={findAddress} maxLength={160} />
           <Button kind="quiet" label="Find address" onPress={findAddress} disabled={busy || addr.trim().length < 6 || name.trim().length < 2} />
-          {addrHits?.length === 0 && <ThemedText type="small" themeColor="textSecondary">Couldn’t find that address. Try adding the city and state.</ThemedText>}
+          {addrHits?.length === 0 && <ThemedText type="small" themeColor="textSecondary">Couldn’t find that address. Try adding the city.</ThemedText>}
           {addrHits?.map((p) => row(p.osm, p.address ?? p.name, null,
             () => setPick({ ...p, name: name.trim(), website: null })))}
         </View>
