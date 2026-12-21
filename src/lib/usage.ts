@@ -23,7 +23,7 @@ function randomId() {
   return `${s.slice(0, 8)}-${s.slice(8, 12)}-4${s.slice(13, 16)}-${'89ab'[Math.floor(Math.random() * 4)]}${s.slice(17, 20)}-${s.slice(20)}`;
 }
 
-async function deviceId() {
+export async function deviceId() {
   if (device) return device;
   try {
     device = await AsyncStorage.getItem(DEVICE_KEY);

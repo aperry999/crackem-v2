@@ -8,18 +8,29 @@
 // for the big area circle were sometimes missed, which left the phone watching breweries near
 // home while the person sat at Rockpit for an hour (Dec 13).
 // Off by default; turned on from the You tab.
+// Re-registration (Dec 21): a phone restart or Android stopping the app drops the geofences, and
+// nothing rebuilt them until the app was opened (silent for ~6 hours before Tactical, Dec 18). A
+// periodic background task (BG_TASK) now rebuilds the list every hour or so, even after a restart,
+// and a rebuild on app open or from that task always re-registers, even if the list is unchanged.
+// Every rebuild, background run and geofence event goes into the geofence diary (geoLog).
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as BackgroundTask from 'expo-background-task';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { AppState, Platform } from 'react-native';
 
+import { flushGeoLog, geoLog } from './geoLog';
 import { cancelReminder, notifyCheckedIn, notifyIncentiveHere, type AutoCheckIn } from './reminders';
 import { supabase } from './supabase';
 
 export const ARRIVAL_TASK = 'crackem-arrivals';
 export const DWELL_TASK = 'crackem-dwell';
 export const MOVE_TASK = 'crackem-moves';
+export const BG_TASK = 'crackem-geo-refresh';
+const BG_INTERVAL_MIN = 60;                      // Android honours this roughly; iOS runs when it chooses
+const REGISTERED_AT_KEY = 'crackem.arrivals.registeredAt';
+const REREGISTER_AFTER_MS = 10 * 60e3;           // app open: re-register if the last one is older than this
 const CENTRE_KEY = 'crackem.arrivals.centre';   // where the circles were last centred
 const MOVE_REFRESH_M = 500;                      // moved this far from that spot: re-centre
 const DWELL_KEY = 'crackem.arrivals.dwell';     // { venue, at } while counting a visit
@@ -43,6 +54,8 @@ async function writeSet(key: string, s: Set<string>) {
 }
 
 type Region = Location.LocationRegion & { identifier: string };
+/** Why the watch list is being rebuilt (goes into the diary). */
+type Why = 'open' | 'enable' | 'bg' | 'exit' | 'area_exit' | 'move';
 type Dwell = { venue: string; at: number };
 
 async function readDwell(): Promise<Dwell | null> {
@@ -118,11 +131,17 @@ if (Platform.OS !== 'web') {
         const inside = await readSet(INSIDE_KEY);
         if (region.identifier === AREA_ID) {
           // Left the area we were watching: watch the breweries around here instead.
-          if (eventType === Location.GeofencingEventType.Exit) await refreshRegions();
+          if (eventType === Location.GeofencingEventType.Exit) {
+            await refreshRegions(undefined, 'area_exit');
+            await geoLog('area_exit');
+          }
           return;
         }
         if (eventType === Location.GeofencingEventType.Enter) {
+          // Diary after the real work, so a slow network can't hold up the arrival.
+          const counting = inside.has(region.identifier);
           await handleEnter(region.identifier, at);
+          await geoLog('enter', { venue: region.identifier, counting });
         } else {
           // Android reports an exit for every circle we're outside of when they're registered.
           // Only a real departure (we saw them walk in) counts, or each re-registration would
@@ -133,8 +152,9 @@ if (Platform.OS !== 'web') {
           const { data: left } = await supabase.rpc('record_departure', { p_venue: region.identifier, p_at: at });
           const r = left as (AutoCheckIn & { checked_in?: boolean }) | null;
           if (r?.checked_in) await notifyCheckedIn(region.identifier, r, true);
+          await geoLog('exit', { venue: region.identifier, checked_in: Boolean(r?.checked_in) });
           // Moved on: re-centre the circles on where they are now.
-          await refreshRegions();
+          await refreshRegions(undefined, 'exit');
         }
       } catch {
         // Offline or signed out: the 15-minute timer still works.
@@ -151,7 +171,8 @@ if (Platform.OS !== 'web') {
       const centre = JSON.parse((await AsyncStorage.getItem(CENTRE_KEY)) ?? 'null') as
         { latitude: number; longitude: number } | null;
       if (centre && metres(centre, fix.coords) < MOVE_REFRESH_M) return;
-      await refreshRegions(fix);
+      await refreshRegions(fix, 'move');
+      await geoLog('move', { moved_m: centre ? Math.round(metres(centre, fix.coords)) : null });
     } catch {
       // Offline: the next reading tries again.
     }
@@ -177,7 +198,11 @@ if (Platform.OS !== 'web') {
         if (rpcError.code) await stopDwell();
         return;
       }
-      const r = res as AutoCheckIn & { reason?: string };
+      const r = res as AutoCheckIn & { reason?: string; venue_id?: string; redirected?: boolean };
+      if (r.reason !== 'not_yet') {
+        await geoLog('auto_result', { venue: dwell.venue, ok: Boolean(r.ok), reason: r.reason ?? null,
+                                      went_to: r.venue_id ?? null, redirected: Boolean(r.redirected) });
+      }
       if (r.ok) {
         await stopDwell();
         await cancelReminder(Number(r.checkin_id));
@@ -190,6 +215,39 @@ if (Platform.OS !== 'web') {
       // Try again with the next reading.
     }
   });
+}
+
+// Periodic rebuild: wakes the app every hour or so (Android: WorkManager, which survives a phone
+// restart; iOS: whenever the system allows) and re-registers the watch list from scratch.
+if (Platform.OS !== 'web') {
+  TaskManager.defineTask(BG_TASK, async () => {
+    try {
+      if (!(await arrivalsOn())) return BackgroundTask.BackgroundTaskResult.Success;
+      const registered = Number((await AsyncStorage.getItem(REGISTERED_AT_KEY)) ?? 0);
+      await geoLog('bg_run', {
+        geofencing: await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => null),
+        mins_since_register: registered ? Math.round((Date.now() - registered) / 60e3) : null,
+      });
+      await refreshRegions(undefined, 'bg');
+      await flushGeoLog();
+      return BackgroundTask.BackgroundTaskResult.Success;
+    } catch {
+      return BackgroundTask.BackgroundTaskResult.Failed;
+    }
+  });
+}
+
+async function startBackgroundRefresh() {
+  if (Platform.OS === 'web') return;
+  if (await TaskManager.isTaskRegisteredAsync(BG_TASK).catch(() => false)) return;
+  if ((await BackgroundTask.getStatusAsync().catch(() => null)) !== BackgroundTask.BackgroundTaskStatus.Available) return;
+  await BackgroundTask.registerTaskAsync(BG_TASK, { minimumInterval: BG_INTERVAL_MIN }).catch(() => {});
+}
+
+async function stopBackgroundRefresh() {
+  if (await TaskManager.isTaskRegisteredAsync(BG_TASK).catch(() => false)) {
+    await BackgroundTask.unregisterTaskAsync(BG_TASK).catch(() => {});
+  }
 }
 
 async function startMoveWatch() {
@@ -222,15 +280,16 @@ export async function enableArrivals(): Promise<boolean> {
   if (bg.status !== 'granted') return false;
   await Notifications.requestPermissionsAsync().catch(() => null);
   await AsyncStorage.setItem(KEY, '1');
-  await refreshRegions();
+  await refreshRegions(undefined, 'enable');
   return true;
 }
 
 export async function disableArrivals() {
   await AsyncStorage.setItem(KEY, '0');
-  await AsyncStorage.multiRemove([INSIDE_KEY, WATCHED_KEY, CENTRE_KEY]).catch(() => {});
+  await AsyncStorage.multiRemove([INSIDE_KEY, WATCHED_KEY, CENTRE_KEY, REGISTERED_AT_KEY]).catch(() => {});
   await stopDwell();
   await stopMoveWatch();
+  await stopBackgroundRefresh();
   if (await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false)) {
     await Location.stopGeofencingAsync(ARRIVAL_TASK);
   }
@@ -239,14 +298,15 @@ export async function disableArrivals() {
 let refreshing: Promise<void> | null = null;
 
 /** Point the geofences at the 19 nearest breweries plus the area around them. Called on app
- *  open, after each exit, on leaving the area, and (Android) after moving ~800 m. */
-export function refreshRegions(fix?: Location.LocationObject): Promise<void> {
+ *  open, after each exit, on leaving the area, (Android) after moving ~800 m, and from the
+ *  periodic background task. */
+export function refreshRegions(fix?: Location.LocationObject, why: Why = 'open'): Promise<void> {
   // App open and a background wake-up can land together: run one at a time.
-  refreshing ??= doRefresh(fix).finally(() => { refreshing = null; });
+  refreshing ??= doRefresh(fix, why).finally(() => { refreshing = null; });
   return refreshing;
 }
 
-async function doRefresh(fix?: Location.LocationObject) {
+async function doRefresh(fix: Location.LocationObject | undefined, why: Why) {
   if (Platform.OS === 'web' || !(await arrivalsOn())) return;
   const bg = await Location.getBackgroundPermissionsAsync();
   if (bg.status !== 'granted') return;
@@ -260,6 +320,7 @@ async function doRefresh(fix?: Location.LocationObject) {
     ?? await Location.getLastKnownPositionAsync({ maxAge: 2 * 60e3, requiredAccuracy: 200 })
     ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
   await startMoveWatch();
+  await startBackgroundRefresh();
   const { data } = await supabase.rpc('geofence_venues', {
     p_lat: here.coords.latitude, p_lon: here.coords.longitude, p_limit: VENUE_COUNT,
   });
@@ -267,34 +328,52 @@ async function doRefresh(fix?: Location.LocationObject) {
     identifier: v.venue_id, latitude: v.lat, longitude: v.lon, radius: RADIUS_M,
     notifyOnEnter: true, notifyOnExit: true,
   }));
-  if (!venues.length) return;
+  if (!venues.length) {
+    await geoLog('rebuild', { why, n: 0 });
+    return;
+  }
   await AsyncStorage.setItem(CENTRE_KEY, JSON.stringify({ latitude: here.coords.latitude, longitude: here.coords.longitude })).catch(() => {});
   // The area: out to the farthest watched brewery (1–20 km). Past it, a closer set exists.
   const centre = { latitude: here.coords.latitude, longitude: here.coords.longitude };
   const far = Math.max(...venues.map((v) => metres(centre, v)));
   const area: Region = { identifier: AREA_ID, ...centre, radius: Math.min(20000, Math.max(1000, far)), notifyOnEnter: false, notifyOnExit: true };
-  // Same breweries already watched: leave them alone (re-registering restarts the OS's
-  // tracking and replays enter/exit events).
+  // Same breweries already watched: usually leave them alone (re-registering restarts the OS's
+  // tracking and replays enter/exit events, which the inside-set guards absorb). But "started"
+  // is Expo's own saved flag, not proof the OS still holds the geofences: after a phone restart
+  // or Android stopping the app they can be gone with the flag still set. So the background task
+  // always re-registers, and so does app open when the last registration is 10+ minutes old.
   const ids = venues.map((r) => r.identifier).sort().join(',');
   const prev = [...(await readSet(WATCHED_KEY))].sort().join(',');
-  if (ids !== prev || !(await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false))) {
+  const started = await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => false);
+  const registeredAt = Number((await AsyncStorage.getItem(REGISTERED_AT_KEY).catch(() => null)) ?? 0);
+  const stale = Date.now() - registeredAt > REREGISTER_AFTER_MS;
+  const force = why === 'bg' || why === 'enable' || (why === 'open' && stale);
+  const register = ids !== prev || !started || force;
+  if (register) {
     await Location.startGeofencingAsync(ARRIVAL_TASK, [...venues, area]);
     await writeSet(WATCHED_KEY, new Set(venues.map((r) => r.identifier)));
+    await AsyncStorage.setItem(REGISTERED_AT_KEY, String(Date.now())).catch(() => {});
   }
+  await geoLog('rebuild', {
+    why, n: venues.length, area_m: Math.round(area.radius), registered: register,
+    reason: !register ? 'unchanged' : ids !== prev ? 'new_list' : !started ? 'not_started' : 'forced',
+    // No location: the permission prompt promises Crackem never records where else you go.
+    accuracy_m: here.coords.accuracy != null ? Math.round(here.coords.accuracy) : null,
+  });
   // Still marked as inside a brewery we're clearly not at (its exit never came, or it's no longer
   // watched): forget it, or the next visit there is skipped as "already inside". No departure is
   // sent: we don't know when they really left, and a late one could credit a visit that was short.
   const inside = await readSet(INSIDE_KEY);
   const pos = new Map(venues.map((v) => [v.identifier, v]));
-  const stale = [...inside].filter((id) => {
+  const staleInside = [...inside].filter((id) => {
     const v = pos.get(id);
     return !v || metres(centre, v) > 250 + (here.coords.accuracy ?? 0);
   });
-  if (stale.length) {
-    stale.forEach((id) => inside.delete(id));
+  if (staleInside.length) {
+    staleInside.forEach((id) => inside.delete(id));
     await writeSet(INSIDE_KEY, inside);
     const dwell = await readDwell();
-    if (dwell && stale.includes(dwell.venue)) await stopDwell();
+    if (dwell && staleInside.includes(dwell.venue)) await stopDwell();
   }
   // Already standing inside one: iPhones send no "enter" for a circle you're in when it's added,
   // so start the visit here (once; handleEnter skips one already counting).
