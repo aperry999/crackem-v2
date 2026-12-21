@@ -978,7 +978,7 @@ pl = db.q("select place from dc_players where night_id=%s and place is not null 
 check("rematch has its own winner and places", rn["status"] == "finished" and rn["winner_user_id"] is not None
       and [x[0] for x in pl] == list(range(1, len(pl) + 1)) and len(pl) >= 5, str(pl))
 check("  ...and its own badges for the top 3", db.v("select count(distinct ub.user_id) from user_badges ub join dc_players p on p.user_id = ub.user_id "
-      "where p.night_id = %s and p.place <= 3", (rid,)) >= 1)
+      "where p.night_id = %s and p.place <= 3 and ub.badge_key = 'straightface'", (rid,)) == 3)
 check("  ...and played 3 rounds of 5", db.v("select count(*) from dc_night_questions where night_id=%s", (rid,)) == 15)
 b = db.q("select amount_cents, player_count, no_charge from dc_bills where night_id=%s", (rid,))
 check("rematch bill is $0, counts nobody, marked no charge", b == [(0, 0, True)], str(b))

@@ -77,29 +77,39 @@ export async function dcHidePhoto(night: number, key: string, hidden: boolean) {
   return data as { ok: boolean; reason?: string };
 }
 
-/** Signed links for the photo keys on screen. Fetches again when a new key shows up and before the
- * links expire. A key that disappears (hidden by staff) simply stops being drawn. */
+/** Signed links for the photo keys on screen. Each link is kept until a minute before it expires;
+ * only keys that are new or about to expire are asked for, so a busy screen reuses its links and
+ * the phone's image cache. A key the server doesn't sign (a hidden photo) is asked again after a minute. */
 export function usePhotoUrls(night: number | null, keys: (string | null | undefined)[]) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
-  const fetchedAt = useRef(0);
+  const exp = useRef<Record<string, number>>({});
+  const asked = useRef<Record<string, number>>({});
   const busy = useRef(false);
   const want = keys.filter((k): k is string => !!k);
-  const missing = want.some((k) => !urls[k]);
-  const sig = want.slice().sort().join(',');
+  const sig = Array.from(new Set(want)).sort().join(',');
   useEffect(() => {
-    if (!night || !want.length || busy.current) return;
-    if (!missing && Date.now() - fetchedAt.current < 8 * 60_000) return;
+    if (!night || !sig || busy.current) return;
+    const now = Date.now();
+    const need = sig.split(',').filter((k) => (!urls[k] || (exp.current[k] ?? 0) - now < 60_000)
+      && now - (asked.current[k] ?? 0) > 60_000);
+    if (!need.length) return;
     busy.current = true;
-    supabase.functions.invoke('dc-photos', { body: { night } })
+    need.forEach((k) => { asked.current[k] = now; });
+    supabase.functions.invoke('dc-photos', { body: { night, keys: need } })
       .then(({ data }) => {
-        const d = data as { ok: boolean; urls?: Record<string, string> } | null;
-        if (d?.ok && d.urls) { setUrls(d.urls); fetchedAt.current = Date.now(); }
+        const d = data as { ok: boolean; ttl?: number; urls?: Record<string, string> } | null;
+        if (d?.ok && d.urls) {
+          const until = now + (d.ttl ?? 600) * 1000;
+          Object.keys(d.urls).forEach((k) => { exp.current[k] = until; delete asked.current[k]; });
+          setUrls((u) => ({ ...u, ...d.urls }));
+        }
       })
       .catch(() => {})
-      .finally(() => { busy.current = false; });
-  }, [night, sig, missing, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Refresh before the 10-minute links run out on a long reveal or break.
+      // Look again straight away: keys that showed up while this request was out.
+      .finally(() => { busy.current = false; setTick((n) => n + 1); });
+  }, [night, sig, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Check once a minute for links about to run out on a long reveal or break.
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 60_000);
     return () => clearInterval(t);
