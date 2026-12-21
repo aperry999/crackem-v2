@@ -290,3 +290,7 @@ revoke execute on function dc_advance_overdue() from public, anon, authenticated
 
 select cron.unschedule('dc-advance-overdue') where exists (select 1 from cron.job where jobname = 'dc-advance-overdue');
 select cron.schedule('dc-advance-overdue', '5 seconds', 'select public.dc_advance_overdue()');
+
+-- The 5-second job adds ~17,000 run records a day to cron.job_run_details: keep 3 days of history.
+select cron.unschedule('cron-history-cleanup') where exists (select 1 from cron.job where jobname = 'cron-history-cleanup');
+select cron.schedule('cron-history-cleanup', '29 4 * * *', $$delete from cron.job_run_details where end_time < now() - interval '3 days'$$);
