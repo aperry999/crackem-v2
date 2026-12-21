@@ -68,6 +68,7 @@
   <section id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:3vh"><h1>Loading…</h1></section>
 </main>
 <div id="promo" aria-live="polite"><img class="bg" alt=""><img class="fg" alt="Brewery promotion"><div class="strip" id="pstrip"></div></div>
+<script src="supabase-2.119.2.js"></script>
 <script>
 const SB = 'https://dxdeqsoixtrbxyyhefdg.supabase.co';
 const KEY = 'sb_publishable_cakFUqdutMamBh8wTmp1jg_6CV91ro_';
@@ -75,8 +76,12 @@ const code = (new URLSearchParams(location.search).get('code') || '').toUpperCas
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let t = null, offset = 0, lastKey = '', revealKey = '', revealShown = 0, advanced = '';
-// Photo keys -> signed links from the dc-photos function (links last 10 minutes).
-let photoUrls = {}, photoAt = 0, photoBusy = false, colorsFor = '';
+// Photo keys -> signed links from the dc-photos function. Each link is kept until a minute before
+// it expires, and only keys that are new or about to expire are asked for.
+let photoUrls = {}, photoExp = {}, photoAsked = {}, photoBusy = false, colorsFor = '';
+// Realtime: the night's public TV topic. dc_tv is read when a message arrives (at most once a
+// second) and every 10 seconds only if nothing has arrived.
+let lastMsg = 0, loadBusy = false, loadAgain = false, loadTimer = null;
 
 async function rpc(fn, body) {
   const r = await fetch(SB + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -84,6 +89,27 @@ async function rpc(fn, body) {
   return r.json();
 }
 async function load() {
+  if (loadBusy) { loadAgain = true; return; }
+  loadBusy = true;
+  try { await loadOnce(); } finally {
+    loadBusy = false;
+    if (loadAgain) { loadAgain = false; soon(); }
+  }
+}
+// Throttled read after a realtime message: a burst of joins or votes is one read a second.
+let lastLoad = 0;
+function soon() {
+  if (loadTimer) return;
+  const wait = Math.max(0, 1000 - (Date.now() - lastLoad));
+  loadTimer = setTimeout(() => { loadTimer = null; load(); }, wait);
+}
+function listen() {
+  if (!code || !window.supabase) return;
+  const sb = window.supabase.createClient(SB, KEY, { auth: { persistSession: false } });
+  sb.channel('dc_tv:' + code).on('broadcast', { event: '*' }, () => { lastMsg = Date.now(); soon(); }).subscribe();
+}
+async function loadOnce() {
+  lastLoad = Date.now();
   if (!code) { $('view').innerHTML = '<h1>Add ?code= and the room code to the link.</h1>'; return; }
   try { t = await rpc('dc_tv', { p_code: code }); } catch (e) { return; }
   if (!t) { $('view').innerHTML = '<h1>No game night with code ' + esc(code) + '.</h1>'; return; }
@@ -100,14 +126,21 @@ function keysOnScreen() {
   return k.filter(Boolean);
 }
 async function photos() {
-  const keys = keysOnScreen();
-  if (!keys.length || photoBusy) return;
-  if (keys.every((k) => photoUrls[k]) && Date.now() - photoAt < 8 * 60000) return;
+  const now = Date.now();
+  // New keys, and keys whose link runs out within a minute. A key the server didn't sign (a hidden
+  // photo) is asked for again only after a minute.
+  const need = [...new Set(keysOnScreen())].filter((k) => (!photoUrls[k] || (photoExp[k] || 0) - now < 60000) && now - (photoAsked[k] || 0) > 60000);
+  if (!need.length || photoBusy) return;
   photoBusy = true;
+  need.forEach((k) => { photoAsked[k] = now; });
   try {
-    const r = await fetch(SB + '/functions/v1/dc-photos', { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+    const r = await fetch(SB + '/functions/v1/dc-photos', { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ code, keys: need }) });
     const d = await r.json();
-    if (d.ok) { photoUrls = d.urls || {}; photoAt = Date.now(); lastKey = ''; }
+    if (d.ok) {
+      const exp = now + (d.ttl || 600) * 1000;
+      Object.entries(d.urls || {}).forEach(([k, u]) => { photoUrls[k] = u; photoExp[k] = exp; delete photoAsked[k]; });
+      lastKey = '';
+    }
   } catch (e) { /* initials until the next try */ } finally { photoBusy = false; }
 }
 const initials = (n) => String(n || '').split(/\s+/).filter((w) => /^[a-z0-9]/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
@@ -280,7 +313,10 @@ function tick() {
 }
 setInterval(() => { if (t && t.phase === 'reveal' && revealShown < (t.reveal || []).length) { revealShown++; lastKey = ''; render(); } }, 3500);
 load();
-setInterval(load, 2000);
+listen();
+// Fallback: read every 10 seconds only while no realtime message has arrived; also keeps photo
+// links fresh during long quiet stretches.
+setInterval(() => { if (Date.now() - lastMsg > 10000 && Date.now() - lastLoad > 10000) load(); }, 1000);
 setInterval(tick, 250);
 </script>
 </body>

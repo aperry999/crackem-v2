@@ -61,6 +61,8 @@ export type DcState = {
   phase: 'lobby' | 'write' | 'vote' | 'reveal' | 'break' | 'final';
   round: number; q: number; ends_at: string | null; paused_remaining_ms: number | null; server_now: string;
   room_code: string | null; players: number; joined: boolean; left?: boolean; staff: boolean; tv_url: string;
+  /** One of the first 3 players still in the night: only they (and the TV) call dc_advance. */
+  advancer?: boolean;
   checkin: { id: number; status: 'pending' | 'confirmed'; ready_at: string } | null;
   me: null | {
     score: number; place: number | null; eligible: boolean | null; name: string; prompt_id: number | null;
@@ -142,8 +144,8 @@ export const DC_REASON: Record<string, string> = {
   not_joined: 'Only players from this game can vote.',
 };
 
-/** Live state for one night: realtime first, a read every 10 s if the channel goes quiet, and a
- * dc_advance call when the countdown reaches zero. `left` is seconds left in the phase. */
+/** Live state for one night: realtime first, a read every 10 s if the channel goes quiet, and (for
+ * the night's 3 advancers) a dc_advance call when the countdown reaches zero. `left` is seconds left in the phase. */
 export function useNight(night: number | null) {
   const [st, setSt] = useState<DcState | null | undefined>(undefined);
   const [left, setLeft] = useState(0);
@@ -161,6 +163,12 @@ export function useNight(night: number | null) {
       setSt(s);
     } catch { /* keep what's on screen; the next tick tries again */ }
   }, [night]);
+  const pending = useRef(false);
+  const soon = useCallback(() => {
+    if (pending.current) return;
+    pending.current = true;
+    setTimeout(() => { pending.current = false; load(); }, Math.random() * 750);
+  }, [load]);
 
   // Realtime channel, private to this night's players. Re-subscribe when joining changes access.
   const joined = st?.joined ?? false;
@@ -174,17 +182,21 @@ export function useNight(night: number | null) {
       ch = supabase.channel(`dc_night:${night}`, { config: { private: true } })
         .on('broadcast', { event: '*' }, (msg) => {
           lastMsg.current = Date.now();
-          const p = msg.payload as { event?: string; done?: number; of?: number };
+          const p = msg.payload as { event?: string; done?: number; of?: number; count?: number };
           if (msg.event === 'progress' && stRef.current) {
             setSt({ ...stRef.current, done: p.done, of: p.of });
+          } else if (msg.event === 'players' && typeof p.count === 'number' && stRef.current) {
+            // A join or leave only changes the count: no need for every phone to read the night again.
+            setSt({ ...stRef.current, players: p.count });
           } else {
-            load();
+            // Spread the room's reads over most of a second instead of all at once.
+            soon();
           }
         })
         .subscribe();
     })();
     return () => { gone = true; if (ch) supabase.removeChannel(ch); };
-  }, [night, joined, load]);
+  }, [night, joined, soon]);
 
   // First read, and back to the right screen whenever the app returns to the foreground.
   useEffect(() => {
@@ -206,8 +218,11 @@ export function useNight(night: number | null) {
       const due = ['scheduled', 'lobby', 'live'].includes(s.status) || (s.status === 'finished' && s.rematch?.state === 'voting');
       if (ms <= 0 && advancing.current !== key && due) {
         advancing.current = key;
-        // A small random delay so a full room doesn't all call in the same millisecond.
-        setTimeout(() => { dcAdvance(night).catch(() => {}).finally(load); }, Math.random() * 600);
+        if (s.advancer) {
+          // Only the first 3 players call, 0.5 to 2 s after zero; the TV and a server job every
+          // 5 seconds cover the rest. Everyone else waits for the realtime update.
+          setTimeout(() => { dcAdvance(night).catch(() => {}).finally(load); }, 500 + Math.random() * 1500);
+        }
       }
     }, 250);
     return () => clearInterval(t);
