@@ -11,11 +11,11 @@ language sql stable security definer set search_path = public as $$
                   (p_night.settings->>p_key)::numeric, dc_cfg(p_key, p_night.venue_id));
 $$;
 
--- New optional last argument p_break_mins: drop the old signature so the app's call isn't ambiguous.
-drop function if exists dc_schedule_night(text[], timestamp, text, text, boolean, boolean, bigint[]);
+-- A second version with a required p_break_mins, beside the old 7-argument one (kept for app
+-- builds that don't send a break). PostgREST picks the version by the arguments sent.
 create or replace function dc_schedule_night(p_venues text[], p_local_start timestamp, p_mode text,
-                                             p_promo text, p_no_charge boolean, p_rematch boolean default null,
-                                             p_promo_ids bigint[] default null, p_break_mins numeric default null) returns jsonb
+                                             p_promo text, p_no_charge boolean, p_rematch boolean,
+                                             p_promo_ids bigint[], p_break_mins numeric) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
   vid text;
@@ -64,8 +64,7 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists dc_nights_inherit_break on dc_nights;
-create trigger dc_nights_inherit_break before insert on dc_nights for each row execute function dc_nights_inherit_break();
+create or replace trigger dc_nights_inherit_break before insert on dc_nights for each row execute function dc_nights_inherit_break();
 
 -- Staff change a night's break (minutes; null = back to the setting). During a break the clock
 -- moves by the difference, but never to less than 5 seconds from now.
