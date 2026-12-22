@@ -105,6 +105,15 @@ async function handleEnter(venue: string, at: string, fix?: Location.LocationObj
     p_venue: venue, p_lat: fix.coords.latitude, p_lon: fix.coords.longitude,
     p_at: at, p_mocked: Boolean(fix.mocked),
   });
+  const reason = (arrived as { reason?: string } | null)?.reason;
+  if (reason === 'too_far' || reason === 'stale') {
+    // Not counted (the server takes arrivals within 150 m): forget it, so the next refresh or
+    // enter can try again once they're really inside, instead of skipping it as "already inside".
+    const now = await readSet(INSIDE_KEY);
+    if (now.delete(venue)) await writeSet(INSIDE_KEY, now);
+    await geoLog('arrival_refused', { venue, reason, accuracy_m: fix.coords.accuracy != null ? Math.round(fix.coords.accuracy) : null });
+    return;
+  }
   if ((arrived as { ok?: boolean } | null)?.ok) {
     await startDwell(venue);
     // An incentive here that's theirs to use: tell them (once a day per brewery).
