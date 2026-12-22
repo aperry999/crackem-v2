@@ -248,7 +248,7 @@ export async function dcAdminNights(market: string | null = null, status: string
 }
 export async function dcAdminNight(id: number) {
   return unwrap(await supabase.rpc('dc_admin_night', { p_night: id })) as {
-    night: { id: number; status: string; phase: string; round_no: number; q_no: number; room_code: string; problem: string | null; starts_at: string };
+    night: { id: number; status: string; phase: string; round_no: number; q_no: number; room_code: string; problem: string | null; starts_at: string; break_secs: number | null };
     venue: string; tv_url: string;
     players: { name: string; photo: string | null; photo_hidden: boolean; left?: boolean; score: number; fooled: number; method: string; staff: boolean; eligible: boolean | null; place: number | null; opted_in: boolean; checked_in: boolean }[];
     question: { text: string; truth: string; round: number; q: number } | null;
@@ -256,10 +256,15 @@ export async function dcAdminNight(id: number) {
     bill: { player_count: number; amount_cents: number; no_charge: boolean } | null;
   } | null;
 }
-export async function dcSchedule(venues: string[], localStart: string, mode: string, promo: string, noCharge: boolean, rematch: boolean, promoIds: number[] | null = null) {
+export async function dcSchedule(venues: string[], localStart: string, mode: string, promo: string, noCharge: boolean, rematch: boolean, promoIds: number[] | null = null, breakMins: number | null = null) {
   return unwrap(await supabase.rpc('dc_schedule_night', {
     p_venues: venues, p_local_start: localStart, p_mode: mode, p_promo: promo, p_no_charge: noCharge, p_rematch: rematch, p_promo_ids: promoIds,
+    p_break_mins: breakMins,
   })) as { ok: boolean; ids: number[] };
+}
+/** Staff: this night's break between rounds, in minutes (null = back to the shared setting). */
+export async function dcSetBreak(night: number, mins: number | null) {
+  return unwrap(await supabase.rpc('dc_set_break', { p_night: night, p_mins: mins })) as { ok: boolean; reason?: string; break_secs?: number };
 }
 export async function dcStaff(fn: 'dc_cancel_night' | 'dc_start_now' | 'dc_pause' | 'dc_resume', night: number) {
   return unwrap(await supabase.rpc(fn, { p_night: night })) as { ok: boolean; reason?: string; need?: number };
