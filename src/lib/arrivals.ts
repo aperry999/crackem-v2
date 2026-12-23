@@ -31,6 +31,23 @@ export const BG_TASK = 'crackem-geo-refresh';
 const BG_INTERVAL_MIN = 60;                      // Android honours this roughly; iOS runs when it chooses
 const REGISTERED_AT_KEY = 'crackem.arrivals.registeredAt';
 const REREGISTER_AFTER_MS = 10 * 60e3;           // app open: re-register if the last one is older than this
+const FIX_TIMEOUT_MS = 30e3;                     // a fresh location request gives up after this
+const BG_RUN_LIMIT_MS = 4 * 60e3;                // a background run always ends within this
+
+// Expo schedules the next background run only when the current one finishes, so a run that hangs
+// (no location fix, a stalled request) would end the hourly runs until the app is opened.
+// Everything a run waits on is bounded.
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
+}
+
+/** A fresh reading, or null after FIX_TIMEOUT_MS. */
+async function freshFix(): Promise<Location.LocationObject | null> {
+  return withTimeout(
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null),
+    FIX_TIMEOUT_MS,
+  );
+}
 const CENTRE_KEY = 'crackem.arrivals.centre';   // where the circles were last centred
 const MOVE_REFRESH_M = 500;                      // moved this far from that spot: re-centre
 const DWELL_KEY = 'crackem.arrivals.dwell';     // { venue, at } while counting a visit
@@ -100,7 +117,17 @@ async function handleEnter(venue: string, at: string, fix?: Location.LocationObj
   inside.add(venue);
   await writeSet(INSIDE_KEY, inside);
   fix ??= await Location.getLastKnownPositionAsync({ maxAge: 5 * 60e3 })
-    ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    ?? await freshFix()
+    // Older is still better than nothing: the server checks the distance and refuses a bad one.
+    ?? await Location.getLastKnownPositionAsync({}).catch(() => null)
+    ?? undefined;
+  if (!fix) {
+    // No location at all: forget it so the next enter or refresh can try again.
+    inside.delete(venue);
+    await writeSet(INSIDE_KEY, inside);
+    await geoLog('arrival_refused', { venue, reason: 'no_fix' });
+    return;
+  }
   const { data: arrived } = await supabase.rpc('record_arrival', {
     p_venue: venue, p_lat: fix.coords.latitude, p_lon: fix.coords.longitude,
     p_at: at, p_mocked: Boolean(fix.mocked),
@@ -233,12 +260,13 @@ if (Platform.OS !== 'web') {
     try {
       if (!(await arrivalsOn())) return BackgroundTask.BackgroundTaskResult.Success;
       const registered = Number((await AsyncStorage.getItem(REGISTERED_AT_KEY)) ?? 0);
-      await geoLog('bg_run', {
+      await withTimeout(geoLog('bg_run', {
         geofencing: await Location.hasStartedGeofencingAsync(ARRIVAL_TASK).catch(() => null),
         mins_since_register: registered ? Math.round((Date.now() - registered) / 60e3) : null,
-      });
-      await refreshRegions(undefined, 'bg');
-      await flushGeoLog();
+      }), 30e3);
+      const finished = await withTimeout(refreshRegions(undefined, 'bg').then(() => true), BG_RUN_LIMIT_MS);
+      if (!finished) await geoLog('bg_timeout', { limit_s: BG_RUN_LIMIT_MS / 1000 });
+      await withTimeout(flushGeoLog(), 30e3);
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch {
       return BackgroundTask.BackgroundTaskResult.Failed;
@@ -325,9 +353,17 @@ async function doRefresh(fix: Location.LocationObject | undefined, why: Why) {
   }
   // A fresh reading: an old cached one (from home, say) would centre everything on the wrong place.
   // A coarse background fix is fine for picking the 19 nearest, but not for "standing inside one".
-  const here = (fix && fix.coords.accuracy != null && fix.coords.accuracy <= 200 ? fix : null)
+  const recent = (fix && fix.coords.accuracy != null && fix.coords.accuracy <= 200 ? fix : null)
     ?? await Location.getLastKnownPositionAsync({ maxAge: 2 * 60e3, requiredAccuracy: 200 })
-    ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    ?? await freshFix();
+  // No fresh reading in 30 s: an older one still picks a sensible list, but is never used to
+  // decide they're standing inside a brewery (see the end of this function).
+  const fresh = recent != null;
+  const here = recent ?? await Location.getLastKnownPositionAsync({}).catch(() => null);
+  if (!here) {
+    await geoLog('rebuild', { why, n: 0, reason: 'no_fix' });
+    return;
+  }
   await startMoveWatch();
   await startBackgroundRefresh();
   const { data } = await supabase.rpc('geofence_venues', {
@@ -372,6 +408,8 @@ async function doRefresh(fix: Location.LocationObject | undefined, why: Why) {
   // Still marked as inside a brewery we're clearly not at (its exit never came, or it's no longer
   // watched): forget it, or the next visit there is skipped as "already inside". No departure is
   // sent: we don't know when they really left, and a late one could credit a visit that was short.
+  // Only on a fresh reading: an old one could "move" them out of a brewery they're still in.
+  if (!fresh) return;
   const inside = await readSet(INSIDE_KEY);
   const pos = new Map(venues.map((v) => [v.identifier, v]));
   const staleInside = [...inside].filter((id) => {
