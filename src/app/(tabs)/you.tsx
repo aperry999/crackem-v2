@@ -12,6 +12,9 @@ import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 import { supabase } from '@/lib/supabase';
 import { currentFix } from '@/lib/use-location';
 import { useSession } from '@/lib/use-session';
+import { LinkEmail } from '@/components/link-email';
+import { SocialSignIn } from '@/components/social-sign-in';
+import { HIDDEN_APPLE_EMAIL } from '@/lib/social-auth';
 import { useTheme } from '@/hooks/use-theme';
 import { setSoundsOn, soundsAvailable, useSoundsOn } from '@/lib/feedback';
 
@@ -45,8 +48,9 @@ function SignIn() {
   return (
     <View style={{ gap: 12 }}>
       <ThemedText themeColor="textSecondary">
-        We’ll email you a sign-in code. Already used Crackem? Use the same email and your history comes with you.
+        Already used Crackem? Sign in with the same email you used before and your history comes with you.
       </ThemedText>
+      <SocialSignIn busy={busy} setBusy={setBusy} />
       <ThemedText type="smallBold" nativeID="email-label">Email</ThemedText>
       <TextInput accessibilityLabelledBy="email-label" style={input} value={email} onChangeText={setEmail}
         autoCapitalize="none" autoComplete="email" keyboardType="email-address" editable={!sent} />
@@ -95,6 +99,7 @@ function Account({ email }: { email: string }) {
         <ThemedText style={{ fontWeight: 700 }}>{supported === 1 ? 'brewery supported' : 'breweries supported'}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">Each brewery you check into counts once.</ThemedText>
       </Card>
+      {HIDDEN_APPLE_EMAIL.test(email) && <LinkEmail />}
       {badges && <BadgesRow b={badges} />}
       {year && year.visits > 0 && <YearCard y={year} />}
       {league && <Button kind="quiet" label="Liebation city league ›" onPress={() => router.push('/dc-league')} />}
