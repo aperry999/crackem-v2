@@ -182,7 +182,25 @@ if (Platform.OS !== 'web') {
           // Android reports an exit for every circle we're outside of when they're registered.
           // Only a real departure (we saw them walk in) counts, or each re-registration would
           // set off another round of exits.
-          if (!inside.delete(region.identifier)) return;
+          if (!inside.has(region.identifier)) return;
+          // Double-check before ending a visit (Dec 27): right after the watch list is
+          // re-registered, iPhone and Android can report a false exit for a circle we're
+          // standing in (Gogo at KP's, Dec 24: the visit closed 4 seconds after it opened and the
+          // 15 minutes never counted). A fresh reading inside the circle means it wasn't real.
+          // Only a reasonably precise reading (100 m or better) can cancel an exit.
+          const check = await freshFix();
+          if (check && (check.coords.accuracy ?? Infinity) <= 100
+              && region.latitude != null && region.longitude != null) {
+            const away = metres({ latitude: region.latitude, longitude: region.longitude }, check.coords);
+            if (away <= (region.radius ?? RADIUS_M)) {
+              await geoLog('exit_ignored', {
+                venue: region.identifier, away_m: Math.round(away),
+                accuracy_m: check.coords.accuracy != null ? Math.round(check.coords.accuracy) : null,
+              });
+              return;
+            }
+          }
+          inside.delete(region.identifier);
           await writeSet(INSIDE_KEY, inside);
           if ((await readDwell())?.venue === region.identifier) await stopDwell();
           const { data: left } = await supabase.rpc('record_departure', { p_venue: region.identifier, p_at: at });
