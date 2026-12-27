@@ -470,6 +470,11 @@ export async function requestEventReads(lat: number, lon: number) {
   return unwrap(await supabase.rpc('request_event_reads', { p_lat: lat, p_lon: lon })) as string[];
 }
 export type EventReadStatus = { venue_id: string; done: boolean; found: number | null; read_at: string | null };
+/** Brewery page: read this brewery's events now if they're stale. True while the read runs. */
+export async function requestVenueRead(venueId: string) {
+  return unwrap(await supabase.rpc('request_venue_read', { p_venue: venueId })) as boolean;
+}
+
 export async function eventReadStatus(ids: string[]) {
   return unwrap(await supabase.rpc('event_read_status', { p_venue_ids: ids })) as EventReadStatus[];
 }

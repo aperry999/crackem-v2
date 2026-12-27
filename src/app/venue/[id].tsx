@@ -1,11 +1,11 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Alert, Linking, Platform, Pressable, RefreshControl, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Platform, Pressable, RefreshControl, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, TierBadge, Title, VenueLogo } from '@/components/ui';
-import { ASKABLE, checkIn, incentiveStatus, isAdmin, spinStatus, type SpinStatus, crackitStatus, type CrackitStatus, triviaHere, triviaStatus, type TriviaStatus, type Incentive, venueProgress, getVenue, myCheckins, venueEvents, venueStatus, type Venue, type VenueEvent } from '@/lib/api';
+import { ASKABLE, checkIn, incentiveStatus, isAdmin, spinStatus, type SpinStatus, crackitStatus, type CrackitStatus, triviaHere, triviaStatus, type TriviaStatus, type Incentive, venueProgress, getVenue, myCheckins, venueEvents, venueStatus, requestVenueRead, eventReadStatus, type Venue, type VenueEvent } from '@/lib/api';
 import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
@@ -56,6 +56,7 @@ export default function VenueScreen() {
   const [crackit, setCrackit] = useState<CrackitStatus | null>(null);
   const [dcNights, setDcNights] = useState<DcVenueNight[]>([]);
   const [pull, setPull] = useState(0);   // pull to refresh: reload and read location fresh
+  const [reading, setReading] = useState(false);   // this brewery's events are being read right now
   // On focus, so the page shows staff edits after Edit listing.
   useFocusEffect(useCallback(() => {
     setLoadError(null);
@@ -79,6 +80,36 @@ export default function VenueScreen() {
       }
     }).catch(() => setTrivia(null));
   }, [id, session, pull]));
+
+  // Opening the page reads this brewery's posts for events if they're stale (on-demand markets,
+  // behind the on_demand_events switch); the list refreshes when the read finishes.
+  const signedIn = !!session;
+  useEffect(() => {
+    if (!signedIn) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    requestVenueRead(id).then((on) => {
+      if (stop || !on) return;
+      setReading(true);
+      let tries = 0;
+      const poll = async () => {
+        if (stop) return;
+        tries += 1;
+        try {
+          const [st] = await eventReadStatus([id]);
+          if (st?.done) {
+            const [ev, v] = await Promise.all([venueEvents(id, localDate()), getVenue(id)]);
+            if (!stop) { setEvents(ev); setVenue(v); setReading(false); }
+            return;
+          }
+        } catch { /* try again next tick */ }
+        if (tries < 45) timer = setTimeout(poll, 4000);
+        else if (!stop) setReading(false);
+      };
+      timer = setTimeout(poll, 3000);
+    }).catch(() => {});
+    return () => { stop = true; if (timer) clearTimeout(timer); };
+  }, [id, signedIn]);
 
   async function onCheckIn() {
     if (!session) {
@@ -185,7 +216,13 @@ export default function VenueScreen() {
 
       <View style={{ gap: 8 }}>
         <Heading>Today</Heading>
-        {tonight.length === 0 && (
+        {reading && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <ActivityIndicator size="small" />
+            <ThemedText type="small" themeColor="textSecondary">Checking their latest posts for events…</ThemedText>
+          </View>
+        )}
+        {tonight.length === 0 && !reading && (
           <ThemedText themeColor="textSecondary">
             {events.length === 0 && venue.events_read_at ? 'No events found online.' : 'Nothing posted for today.'}
           </ThemedText>
