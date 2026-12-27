@@ -13,7 +13,7 @@ import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { searchVenues, type SearchHit } from '@/lib/api';
 import { dcHidePhoto, usePhotoUrls } from '@/lib/dcphotos';
 import {
-  dcAdminLists, dcAdminNight, dcAdminNights, dcApproveAfterDark, dcHideFake, dcPromosFor, dcSchedule, dcStaff, promoUrl, type DcAdminNight,
+  dcAdminLists, dcAdminNight, dcAdminNights, dcApproveAfterDark, dcHideFake, dcPromosFor, dcSchedule, dcSetBreak, dcStaff, promoUrl, type DcAdminNight,
 } from '@/lib/dontcrack';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -131,6 +131,7 @@ function Schedule({ onDone }: { onDone: () => void }) {
   const [promo, setPromo] = useState('');
   const [noCharge, setNoCharge] = useState(true);
   const [rematch, setRematch] = useState(true);
+  const [breakMins, setBreakMins] = useState('10');
   const [busy, setBusy] = useState(false);
   // Promo images: every active one (default), or only the ones ticked.
   const [promoList, setPromoList] = useState<Awaited<ReturnType<typeof dcPromosFor>>>([]);
@@ -140,7 +141,12 @@ function Schedule({ onDone }: { onDone: () => void }) {
     dcPromosFor(picked.map((p) => p.venue_id)).then(setPromoList).catch(() => setPromoList([]));
   }, [picked]);
   useEffect(() => {   // "Allow rematches" starts from the dc_rematch_on setting
-    dcAdminLists().then((l) => setRematch(l.settings.find((x) => x.key === 'dc_rematch_on')?.value !== '0')).catch(() => {});
+    dcAdminLists().then((l) => {
+      setRematch(l.settings.find((x) => x.key === 'dc_rematch_on')?.value !== '0');
+      // The break starts from the shared setting (10 minutes unless changed).
+      const b = Number(l.settings.find((x) => x.key === 'dc_break_secs')?.value);
+      if (b > 0) setBreakMins(String(Math.round((b / 60) * 10) / 10));
+    }).catch(() => {});
   }, []);
   useEffect(() => {
     if (q.trim().length < 2) return;
@@ -148,11 +154,12 @@ function Schedule({ onDone }: { onDone: () => void }) {
     return () => clearTimeout(t);
   }, [q]);
   const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, fontSize: 16, color: theme.text, backgroundColor: theme.background };
-  const ok = picked.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{1,2}:\d{2}$/.test(time);
+  const ok = picked.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{1,2}:\d{2}$/.test(time)
+    && Number(breakMins) >= 0.5 && Number(breakMins) <= 60;
   async function save() {
     setBusy(true);
     try {
-      const r = await dcSchedule(picked.map((p) => p.venue_id), `${date} ${time}`, mode, promo, noCharge, rematch, pickPromos ? promoPick : null);
+      const r = await dcSchedule(picked.map((p) => p.venue_id), `${date} ${time}`, mode, promo, noCharge, rematch, pickPromos ? promoPick : null, Number(breakMins));
       Alert.alert('Scheduled', `${r.ids.length} ${r.ids.length === 1 ? 'night' : 'nights'} added. Each brewery’s own time zone is used.`);
       onDone();
     } catch (e) { Alert.alert('Couldn’t schedule', e instanceof Error ? e.message : String(e)); }
@@ -181,6 +188,9 @@ function Schedule({ onDone }: { onDone: () => void }) {
         <Chip label="Family" on={mode === 'family'} onPress={() => setMode('family')} />
         <Chip label="After Dark" on={mode === 'after_dark'} onPress={() => setMode('after_dark')} />
       </View>
+      <ThemedText type="smallBold" nativeID="lbl-b">Break between rounds (minutes)</ThemedText>
+      <TextInput accessibilityLabelledBy="lbl-b" style={input} value={breakMins} onChangeText={setBreakMins} keyboardType="decimal-pad" placeholder="10" placeholderTextColor={theme.textSecondary} />
+      {!(Number(breakMins) >= 0.5 && Number(breakMins) <= 60) && <ThemedText type="small" themeColor="brand">Between 0.5 and 60 minutes.</ThemedText>}
       <ThemedText type="smallBold" nativeID="lbl-p">Brewery promo (shown in the lobby and breaks)</ThemedText>
       <TextInput accessibilityLabelledBy="lbl-p" style={input} value={promo} onChangeText={setPromo} multiline placeholder="e.g. $5 pints of the IPA until 9" placeholderTextColor={theme.textSecondary} />
       {promoList.length ? (
@@ -220,6 +230,42 @@ function Schedule({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** This night's break between rounds. Saving during a break moves the clock by the difference. */
+function BreakControl({ id, secs, onSaved }: { id: number; secs: number | null; onSaved: () => void }) {
+  const theme = useTheme();
+  const [shared, setShared] = useState<number | null>(null);
+  const [val, setVal] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    dcAdminLists().then((l) => setShared(Number(l.settings.find((x) => x.key === 'dc_break_secs')?.value) || null)).catch(() => {});
+  }, []);
+  const current = secs ?? shared;
+  const mins = Number(val);
+  const ok = val.trim() !== '' && mins >= 0.5 && mins <= 60;
+  async function save() {
+    setBusy(true);
+    try {
+      const r = await dcSetBreak(id, mins);
+      if (!r.ok) Alert.alert('Not saved', r.reason === 'range' ? 'Between 0.5 and 60 minutes.' : `The night is ${r.reason}.`);
+      else { setVal(''); onSaved(); }
+    } catch (e) { Alert.alert('Couldn’t save', e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  const input = { flex: 1, borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 10, fontSize: 16, color: theme.text, backgroundColor: theme.background };
+  return (
+    <View style={{ gap: 6 }}>
+      <ThemedText type="smallBold" nativeID={`lbl-brk-${id}`}>
+        Break between rounds: {current ? `${Math.round((current / 60) * 10) / 10} min` : '…'}{secs == null ? ' (shared setting)' : ''}
+      </ThemedText>
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+        <TextInput accessibilityLabelledBy={`lbl-brk-${id}`} style={input} value={val} onChangeText={setVal} keyboardType="decimal-pad"
+          placeholder="New length in minutes" placeholderTextColor={theme.textSecondary} />
+        <Button label={busy ? 'Saving…' : 'Save'} disabled={!ok || busy} onPress={save} />
+      </View>
+    </View>
+  );
+}
+
 function NightControl({ id, onBack }: { id: number; onBack: () => void }) {
   const [d, setD] = useState<Awaited<ReturnType<typeof dcAdminNight>> | undefined>(undefined);
   const load = useCallback(() => { dcAdminNight(id).then(setD).catch(() => setD(null)); }, [id]);
@@ -254,6 +300,7 @@ function NightControl({ id, onBack }: { id: number; onBack: () => void }) {
         )}
         <Chip label="Open game screen" on={false} onPress={() => router.push({ pathname: '/dontcrack', params: { night: String(id) } })} />
       </View>
+      {!['finished', 'cancelled'].includes(n.status) && <BreakControl id={id} secs={n.break_secs} onSaved={load} />}
       {d.question && (
         <>
           <Heading>Current question</Heading>

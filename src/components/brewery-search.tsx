@@ -15,8 +15,8 @@ export function BrewerySearch({ q, setQ }: { q: string; setQ: (q: string) => voi
     <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.line, borderRadius: 12,
       backgroundColor: theme.backgroundElement, paddingLeft: 14 }}>
       <TextInput
-        accessibilityLabel="Search breweries by name"
-        placeholder="Search breweries"
+        accessibilityLabel="Search breweries by name or city"
+        placeholder="Search breweries or a city"
         placeholderTextColor={theme.textSecondary}
         value={q}
         onChangeText={setQ}
@@ -56,7 +56,7 @@ export function SearchResults({ q, coords }: { q: string; coords: Coords | null 
 
   if (error) return <ThemedText themeColor="warn">Couldn’t search right now. Try again.</ThemedText>;
   if (!hits) return <ActivityIndicator color={theme.amber} />;
-  if (hits.length === 0) return <ThemedText themeColor="textSecondary">No brewery called “{q.trim()}”. Check the spelling, or add it from the bottom of Near me.</ThemedText>;
+  if (hits.length === 0) return <ThemedText themeColor="textSecondary">No breweries match “{q.trim()}”. Check the spelling, try a city like “Asheville NC”, or add a brewery from the bottom of Near me.</ThemedText>;
   return (
     <View style={{ gap: 10 }}>
       {hits.map((h, i) => (
