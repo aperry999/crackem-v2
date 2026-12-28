@@ -71,6 +71,7 @@
           "microphonePermission": false
         }
       ],
+      "expo-background-task",
       "expo-apple-authentication"
     ],
     "experiments": {
