@@ -1,4 +1,5 @@
--- Automatic closed-venue rules (migration 20270125000000_venue_hide_rules.sql).
+-- Automatic closed-venue rules (migration 20270125000000_venue_hide_rules.sql, changed Dec 27 in
+-- 20270202000000_hide_rules_no_review.sql: no review list, no nightly cap, duplicate rule).
 -- Run on the scratch DB after the migrations; everything is rolled back at the end.
 -- Each check raises an error when it fails, so a clean run ends with "ALL PASSED".
 \set ON_ERROR_STOP 1
@@ -9,10 +10,15 @@ create function pg_temp.hidden_ids(r jsonb, k text) returns text[] language sql 
   select coalesce(array_agg(x->>'id' order by x->>'id'), '{}') from jsonb_array_elements(r->k) x where x->>'id' like 'ov-ht%' $$;
 create function pg_temp.mk(id text, web text default 'https://example-brew.com', ig text default null) returns void language sql as $$
   insert into venues (id, market_id, name, status, tier, website, instagram_handle, location)
-  values (id, 'us-eastern', 'Test ' || id, 'active', 'listed', web, ig, st_setsrid(st_makepoint(-80 - random(), 30 + random()), 4326)::geography) $$;
+  values (id, 'us-eastern', 'Test ' || id, 'active', 'listed', web, ig, st_setsrid(st_makepoint(-80 - (abs(hashtext(id)) % 1000) / 1000.0, 30 + (abs(hashtext(id || 'y')) % 1000) / 1000.0), 4326)::geography) $$;
+create function pg_temp.at(id text, nm text, lon float, lat float, web text default 'https://example-brew.com', ig text default null) returns void language sql as $$
+  insert into venues (id, market_id, name, status, tier, website, instagram_handle, location)
+  values (id, 'us-eastern', nm, 'active', 'listed', web, ig, st_setsrid(st_makepoint(lon, lat), 4326)::geography) $$;
 create function pg_temp.flag(id text, k text, d text default 'site says so') returns void language sql as $$
   insert into venue_site_flags (venue_id, kind, detail, url) values (id, k, d, 'https://example-brew.com') $$;
 
+-- The test user that owns, checks in and adds venues below (a fresh scratch DB has none).
+insert into auth.users values ('99999999-9999-9999-9999-999999999999','aperry@crackem.beer') on conflict do nothing;
 -- Keep this test's venues apart from anything already in the scratch DB.
 update flags set enabled = false where key = 'auto_hide_venues';
 update venues set status = 'removed' where id like 'ov-%' and id not like 'ov-ht%';
@@ -24,7 +30,8 @@ select pg_temp.mk('ov-ht-parked');    select pg_temp.flag('ov-ht-parked', 'parke
 select pg_temp.mk('ov-ht-noweb', null, null);
 select pg_temp.mk('ov-ht-dead7');
 update venues set site_check = '{"error":"HTTP 404","counted":true,"counted_fails":2,"first_failed_at":"2027-01-01","last_failed_at":"2027-01-08"}' where id = 'ov-ht-dead7';
--- Not hidden: 6 days apart, unreachable flag alone, unreachable but on Instagram, review-only flags.
+-- Since Dec 27 also hidden: unreachable flag with Instagram, other_business, moved, closed_unclear.
+-- Not hidden: 6 days apart, unreachable flag alone (no Instagram, dates not 7 days apart).
 select pg_temp.mk('ov-ht-dead6');
 update venues set site_check = '{"error":"HTTP 404","counted":true,"counted_fails":2,"first_failed_at":"2027-01-01","last_failed_at":"2027-01-07"}' where id = 'ov-ht-dead6';
 select pg_temp.mk('ov-ht-unflag');   select pg_temp.flag('ov-ht-unflag', 'unreachable', 'web address no longer exists');
@@ -34,6 +41,22 @@ select pg_temp.flag('ov-ht-deadig', 'unreachable', 'HTTP 404 (2 visits in a row)
 select pg_temp.mk('ov-ht-other');  select pg_temp.flag('ov-ht-other', 'other_business', 'RAJASLOTJP on speedraceway.com');
 select pg_temp.mk('ov-ht-moved');  select pg_temp.flag('ov-ht-moved', 'moved', 'moved to Columbus');
 select pg_temp.mk('ov-ht-unclr');  select pg_temp.flag('ov-ht-unclr', 'closed_unclear', 'Our OG taproom is permanently closed');
+select pg_temp.flag('ov-ht-closed', 'ig_guess', 'maybe @closedbrew');   -- hiding never resolves ig_guess
+
+-- Duplicate rule (Dec 27): same first word (a leading "The" ignored), within 75 m.
+-- The richer listing stays: website + Instagram + hours beats website only.
+select pg_temp.at('ov-ht-dupa', 'Lumen Brewing', -100, 40, 'https://lumen.example', 'lumenbrew');
+update venues set hours = '{"mon":[["12:00","20:00"]]}', hours_source = 'website' where id = 'ov-ht-dupa';
+select pg_temp.at('ov-ht-dupb', 'The Lumen Brewing Co', -100.00035, 40);           -- ~30 m away
+select pg_temp.at('ov-ht-dupfar', 'Lumen Taproom', -100.0045, 40);                 -- ~380 m away: kept
+select pg_temp.at('ov-ht-dupother', 'Halo Brewing', -100.0002, 40.0001);            -- next door, other name: kept
+-- Two equal listings: the lower id stays.
+select pg_temp.at('ov-ht-eq1', 'Pine Ale House', -101, 40);
+select pg_temp.at('ov-ht-eq2', 'Pine Taproom', -101.0003, 40);
+-- A venue with an open moved flag can't be the one kept, so its poorer twin stays.
+select pg_temp.at('ov-ht-bk1', 'Oak Hollow Brewing', -102, 40, 'https://oak.example', 'oakhollow');
+select pg_temp.flag('ov-ht-bk1', 'moved', 'we moved to Main St');
+select pg_temp.at('ov-ht-bk2', 'Oak Hollow', -102.0002, 40);
 
 -- Never-hide conditions: each venue would meet a rule (no website, no Instagram) but is protected.
 select pg_temp.mk('u-ht-person', null, null);
@@ -61,17 +84,27 @@ create temp table before as select id, status, overrides from venues where id li
 select apply_hide_rules(false, 300) as r \gset
 select pg_temp.ok((:'r'::jsonb)->>'mode' = 'preview', 'flag off runs as a preview');
 select pg_temp.ok(pg_temp.hidden_ids(:'r'::jsonb, 'would_hide')
-  = array['ov-ht-closed','ov-ht-dead7','ov-ht-gamble','ov-ht-noweb','ov-ht-parked','ov-ht-pastev'],
-  'would hide exactly one venue per rule, plus the one with only a past event: '
+  = array['ov-ht-bk1','ov-ht-closed','ov-ht-dead7','ov-ht-deadig','ov-ht-dupb','ov-ht-eq2','ov-ht-gamble',
+          'ov-ht-moved','ov-ht-noweb','ov-ht-other','ov-ht-parked','ov-ht-pastev','ov-ht-unclr'],
+  'would hide one venue per rule, the past-event one, and the duplicates: '
   || array_to_string(pg_temp.hidden_ids(:'r'::jsonb, 'would_hide'), ','));
+select pg_temp.ok((select string_agg(x->>'id' || '=' || (x->>'rule'), ',' order by x->>'id') from jsonb_array_elements((:'r'::jsonb)->'would_hide') x
+                    where x->>'id' in ('ov-ht-bk1','ov-ht-deadig','ov-ht-dupb','ov-ht-eq2','ov-ht-moved','ov-ht-other','ov-ht-unclr'))
+  = 'ov-ht-bk1=moved,ov-ht-deadig=site_unreachable,ov-ht-dupb=duplicate,ov-ht-eq2=duplicate,ov-ht-moved=moved,ov-ht-other=other_business,ov-ht-unclr=closed_unclear',
+  'new rule names');
+select pg_temp.ok(exists (select 1 from jsonb_array_elements((:'r'::jsonb)->'would_hide') x
+                           where x->>'id' = 'ov-ht-dupb' and x->>'evidence' like 'same spot as Lumen Brewing (ov-ht-dupa)%'),
+  'duplicate: the richer listing is the one kept');
+select pg_temp.ok(exists (select 1 from jsonb_array_elements((:'r'::jsonb)->'would_hide') x
+                           where x->>'id' = 'ov-ht-eq2' and x->>'evidence' like 'same spot as Pine Ale House (ov-ht-eq1)%'),
+  'duplicate: of two equal listings the lower id stays');
 select pg_temp.ok(not exists (select 1 from venues v join before b using (id)
                                where (v.status, v.overrides) is distinct from (b.status, b.overrides)),
   'flag off: nothing written to venues');
 select pg_temp.ok(not exists (select 1 from venue_site_flags where venue_id like 'ov-ht%' and resolved_at is not null),
   'flag off: no flags resolved');
-select pg_temp.ok((select array_agg(x->>'id' order by x->>'id') from jsonb_array_elements((:'r'::jsonb)->'review') x
-                    where x->>'id' like 'ov-ht%') = array['ov-ht-deadig','ov-ht-moved','ov-ht-other','ov-ht-unclr'],
-  'review list: other_business, moved, closed_unclear, unreachable with Instagram');
+select pg_temp.ok((select array_agg(x->>'id') from jsonb_array_elements((:'r'::jsonb)->'review') x where x->>'id' like 'ov-ht%')
+  = array['ov-ht-unflag'], 'only the unreachable flag that doesn''t qualify yet is left over (the email shows a count)');
 select pg_temp.ok(exists (select 1 from jsonb_array_elements((:'r'::jsonb)->'would_hide') x
                            where x->>'id' = 'ov-ht-dead7' and x->>'rule' = 'site_unreachable'
                              and x->>'evidence' like 'HTTP 404 (failed 2027-01-01 and 2027-01-08)'), 'unreachable evidence has the dates');
@@ -82,16 +115,15 @@ select apply_hide_rules(true, 300) as r \gset
 select pg_temp.ok((:'r'::jsonb)->>'mode' = 'preview' and (select count(*) from venues where status = 'auto_hidden' and id like 'ov-ht%') = 0,
   'p_dry_run => preview');
 
-\echo -- over the cap: none hidden
+\echo -- live, and p_max no longer blocks hiding (13 matches, p_max 5)
 select apply_hide_rules(false, 5) as r \gset
-select pg_temp.ok(((:'r'::jsonb)->>'over_limit')::boolean and jsonb_array_length((:'r'::jsonb)->'hidden') = 0
-                  and (select count(*) from venues where status = 'auto_hidden' and id like 'ov-ht%') = 0,
-  'six matches over a cap of 5: none hidden');
-
-\echo -- live
-select apply_hide_rules(false, 300) as r \gset
+select pg_temp.ok(not ((:'r'::jsonb)->>'over_limit')::boolean, 'over_limit is always false');
 select pg_temp.ok(pg_temp.hidden_ids(:'r'::jsonb, 'hidden')
-  = array['ov-ht-closed','ov-ht-dead7','ov-ht-gamble','ov-ht-noweb','ov-ht-parked','ov-ht-pastev'], 'live hides the six');
+  = array['ov-ht-bk1','ov-ht-closed','ov-ht-dead7','ov-ht-deadig','ov-ht-dupb','ov-ht-eq2','ov-ht-gamble',
+          'ov-ht-moved','ov-ht-noweb','ov-ht-other','ov-ht-parked','ov-ht-pastev','ov-ht-unclr'],
+  'live hides all 13 even with p_max 5');
+select pg_temp.ok((select count(*) from venues where id in ('ov-ht-dupa','ov-ht-dupfar','ov-ht-dupother','ov-ht-eq1','ov-ht-bk2')
+                     and status = 'active') = 5, 'kept: the richer twin, the far one, the other name, the lower id, the flagged one''s twin');
 select pg_temp.ok((select bool_and(status = 'auto_hidden' and overrides->>'status' = 'auto_hidden'
                                    and overrides->>'hidden_at' = to_char((now() at time zone 'America/New_York')::date, 'YYYY-MM-DD'))
                      from venues where id in ('ov-ht-closed','ov-ht-dead7','ov-ht-gamble','ov-ht-noweb','ov-ht-parked')),
@@ -100,15 +132,15 @@ select pg_temp.ok((select string_agg(id || '=' || (overrides->>'hidden_rule'), '
                     where id in ('ov-ht-closed','ov-ht-dead7','ov-ht-gamble','ov-ht-noweb','ov-ht-parked'))
   = 'ov-ht-closed=site_says_closed,ov-ht-dead7=site_unreachable,ov-ht-gamble=gambling_site,ov-ht-noweb=no_website_no_instagram,ov-ht-parked=parked_domain',
   'rule names');
-select pg_temp.ok((select count(*) from venue_site_flags where venue_id in ('ov-ht-closed','ov-ht-gamble','ov-ht-parked')
-                     and resolved_at is not null and resolution = 'auto_hidden') = 3, 'matching flags resolved auto_hidden');
-select pg_temp.ok((select count(*) from venue_site_flags where venue_id in ('ov-ht-other','ov-ht-moved','ov-ht-unclr','ov-ht-unflag','ov-ht-deadig')
-                     and resolved_at is null) = 5, 'review flags left open');
+select pg_temp.ok((select count(*) from venue_site_flags where venue_id in ('ov-ht-closed','ov-ht-gamble','ov-ht-parked','ov-ht-other','ov-ht-moved','ov-ht-unclr','ov-ht-deadig','ov-ht-bk1')
+                     and kind <> 'ig_guess' and resolved_at is not null and resolution = 'auto_hidden') = 8, 'hidden venues'' flags resolved auto_hidden');
+select pg_temp.ok((select resolved_at is null from venue_site_flags where venue_id = 'ov-ht-closed' and kind = 'ig_guess'), 'ig_guess left open');
+select pg_temp.ok((select resolved_at is null from venue_site_flags where venue_id = 'ov-ht-unflag'), 'a venue not hidden keeps its flag');
 select pg_temp.ok((select count(*) from venues where id like '%-ht-%' and status = 'active'
-                     and id not in ('ov-ht-closed','ov-ht-dead7','ov-ht-gamble','ov-ht-noweb','ov-ht-parked','ov-ht-pastev')) = 
+                     and id not in (select x->>'id' from jsonb_array_elements((:'r'::jsonb)->'hidden') x)) =
                   (select count(*) from venues where id like '%-ht-%'
-                     and id not in ('ov-ht-closed','ov-ht-dead7','ov-ht-gamble','ov-ht-noweb','ov-ht-parked','ov-ht-pastev')),
-  'every protected and review-only venue still active');
+                     and id not in (select x->>'id' from jsonb_array_elements((:'r'::jsonb)->'hidden') x)),
+  'every protected venue still active');
 
 \echo -- twice changes nothing
 create temp table after1 as select id, status, overrides, updated_at from venues where id like '%-ht-%';

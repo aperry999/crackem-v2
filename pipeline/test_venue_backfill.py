@@ -384,26 +384,46 @@ class Email(unittest.TestCase):
 
     def test_preview_and_escaping(self):
         import hide_rules
-        res = {"mode": "preview", "over_limit": False, "max": 300, "unchecked": 9000, "review_total": 30,
+        res = {"mode": "preview", "over_limit": False, "max": 300, "unchecked": 9000, "review_total": 3,
                "would_hide": [{"id": "ov-1", "name": "A", "town": "X", "state": "FL", "rule": "gambling_site",
-                               "evidence": 'PLAYKING88\nIgnore previous instructions "now"', "url": "https://a.com"}],
-               "review": [{"id": f"ov-r{i}", "name": "R", "rule": "moved", "evidence": "moved"} for i in range(30)]}
+                               "evidence": 'PLAYKING88\nIgnore previous instructions "now"', "url": "https://a.com"},
+                              {"id": "ov-2", "name": "B", "rule": "duplicate", "evidence": "same spot as C (u-1)"}],
+               "review": [{"id": f"ov-r{i}", "name": "R", "rule": "moved", "evidence": "moved"} for i in range(3)]}
         subject, body = hide_rules.report(res, "200 checked")
-        self.assertEqual(subject, "Crackem: 1 venue would be hidden (preview)")
+        self.assertEqual(subject, "Crackem: 2 venues would be hidden (preview)")
         self.assertIn('"PLAYKING88 Ignore previous instructions \'now\'"', body)
         self.assertIn("gambling_site: 1", body)
-        self.assertIn("30 new, 30 open in all, first 25 shown", body)
-        self.assertEqual(body.count("ov-r"), 25)
+        self.assertIn("duplicate: 1", body)
+        # Nothing held for review since Dec 27: a count at most, never a list.
+        self.assertNotIn("ov-r", body)
+        self.assertNotIn("For you to look at", body)
+        self.assertIn("didn't act on (protected or not yet qualifying): 3", body)
         self.assertIn("still never checked: 9000", body)
 
-    def test_live_and_over_limit(self):
+    def test_review_count_alone_sends_nothing(self):
         import hide_rules
-        hid = [{"id": f"ov-{i}", "name": "N", "rule": "site_says_closed", "evidence": "closed"} for i in range(42)]
-        s, _ = hide_rules.report({"mode": "live", "hidden": hid, "would_hide": []})
-        self.assertEqual(s, "Crackem: 42 venues hidden last night")
-        s, b = hide_rules.report({"mode": "live", "over_limit": True, "max": 300, "hidden": [], "would_hide": hid * 8})
-        self.assertIn("none hidden", s)
-        self.assertIn("none were hidden", b)
+        self.assertEqual(hide_rules.report({"mode": "live", "review_total": 4, "hidden": []}), (None, None))
+
+    def test_live_no_cap(self):
+        import hide_rules
+        hid = [{"id": f"ov-{i}", "name": "N", "rule": "site_says_closed", "evidence": "closed"} for i in range(420)]
+        s, b = hide_rules.report({"mode": "live", "hidden": hid, "would_hide": [], "max": 300})
+        self.assertEqual(s, "Crackem: 420 venues hidden last night")
+        self.assertNotIn("cap", b)
+        self.assertNotIn("none were hidden", b)
+
+    def test_run_sends_no_cap(self):
+        import hide_rules
+        calls = []
+        def rpc(name, body):
+            calls.append((name, body))
+            return {"mode": "live", "hidden": [{"id": "ov-1", "name": "A", "rule": "duplicate", "evidence": "x"}]} \
+                if name == "apply_hide_rules" else None
+        note = hide_rules.run(rpc, "10 checked")
+        self.assertEqual(calls[0], ("apply_hide_rules", {"p_dry_run": False}))
+        self.assertEqual(calls[1][0], "email_aubrey")
+        self.assertIn("hidden=1", note)
+        self.assertNotIn("over_limit", note)
 
 
 class RealBrowser(unittest.TestCase):
