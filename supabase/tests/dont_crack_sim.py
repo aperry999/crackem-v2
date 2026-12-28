@@ -151,12 +151,13 @@ def jump_to_end(nid):
     return advance(nid)
 
 
-def run_night(nid, players, write_skip=1, log=None, on_phase=None):
-    """Drive a night to the end. In each write phase every player but `write_skip` of them writes a
-    fake (so the phase runs its full time), everyone votes. Records phase lengths in log."""
+def run_night(nid, players, write_skip=1, log=None, on_phase=None, stop=None):
+    """Drive a night to the end (or until stop(night) is true). In each write phase every player but
+    `write_skip` of them writes a fake (so the phase runs its full time), everyone votes. Records
+    phase lengths in log."""
     while True:
         n = night(nid)
-        if n["status"] in ("finished", "cancelled"):
+        if n["status"] in ("finished", "cancelled") or (stop and stop(n)):
             return n
         if n["status"] == "paused":
             return n
@@ -194,7 +195,7 @@ log_start = {}
 
 
 def expected_len(phase):
-    return {"write": 45, "vote": 30, "reveal": 45, "break": 600}[phase]
+    return {"write": 45, "vote": 30, "reveal": 45, "break": 600, "scores": 30, "halflie": 10}[phase]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -218,8 +219,13 @@ for size in (3, 8, 40):
     phases = [p for (p, _, _), _ in log]
     breaks = phases.count("break")
     bad = [(p, secs) for p, secs in log if abs(secs - expected_len(p[0])) > 0.01]
-    check(f"{size} players: all 15 questions asked", asked == 15, str(asked))
-    check(f"{size} players: two breaks", breaks == 2, str(breaks))
+    between = [(p, r) for (p, r, _), _ in log if p in ("break", "scores", "halflie")]
+    mults = db.q("select distinct round_no, multiplier from dc_night_questions where night_id = %s order by 1", (nid,))
+    check(f"{size} players: all 20 questions asked (4 rounds of 5)", asked == 20, str(asked))
+    check(f"{size} players: one break", breaks == 1, str(breaks))
+    check(f"{size} players: scores after round 1, break after round 2, scores after round 3",
+          between == [("scores", 1), ("break", 2), ("scores", 3)], str(between))
+    check(f"{size} players: rounds count 1x, 2x, 3x, 4x", [tuple(m) for m in mults] == [(1, 1), (2, 2), (3, 3), (4, 4)], str(mults))
     check(f"{size} players: every phase ran its set length", not bad, str(bad[:3]))
     check(f"{size} players: night finished", n["status"] == "finished", n["status"])
     if size == 3:
@@ -334,8 +340,8 @@ check("always list word refused in After Dark", r["ok"] is False and r["reason"]
 
 # ---------------------------------------------------------------------------------------------
 print("== Scoring by hand")
-# 4 players a,b,c,d. a fools b and c; d votes truth; b fools a. Multipliers 1, 2, 3.
-for rnd, mult in ((1, 1), (2, 2), (3, 3)):
+# 4 players a,b,c,d. a fools b and c; d votes truth; b fools a. Multipliers 1, 2, 3, 4.
+for rnd, mult in ((1, 1), (2, 2), (3, 3), (4, 4)):
     vid, lat, lon = make_venue("dcsim_den")
     nid = schedule(vid)
     a, b, c, d = make_users(4, f"sc{rnd}")
@@ -361,9 +367,11 @@ for rnd, mult in ((1, 1), (2, 2), (3, 3)):
     want = {a: 1000 * mult, b: 500 * mult, c: 0, d: 1000 * mult}
     check(f"round {rnd} (x{mult}) points match the hand-worked example", pts == want, f"{pts} vs {want}")
 
-# Round 3 subject bonus: subject s; others earn 1500, 0, 3000 (x3) -> bonus = average.
+# Player-round subject bonus: subject s; others earn 1500, 0, 3000 (x3) -> bonus = average.
+# A 3-round night here (like a rematch), so the player round is round 3 and counts triple.
 vid, lat, lon = make_venue("dcsim_den")
 nid = schedule(vid)
+db.q("update dc_nights set rounds = 3 where id = %s", (nid,))
 s, a, b, c = make_users(4, "sb")
 db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
 join(nid, [s, a, b, c], lat, lon)
@@ -387,7 +395,7 @@ db.v("select dc_vote(%s,%s)", (nq, fa), uid=b)           # a +1500 -> 4500; b: 0
 db.v("select dc_vote(%s,%s)", (nq, truth), uid=c)        # c: 3000
 db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
 pts = {u: db.v("select points from dc_points where nq_id=%s and user_id=%s", (nq, u)) for u in (s, a, b, c)}
-check("round 3 subject bonus = average of everyone else's points", pts == {s: 2500, a: 4500, b: 0, c: 3000}, str(pts))
+check("player round subject bonus = average of everyone else's points", pts == {s: 2500, a: 4500, b: 0, c: 3000}, str(pts))
 
 # ---------------------------------------------------------------------------------------------
 print("== Pause/resume, hiding a fake, late joiner, round 3 opt-ins, eligibility, staff")
@@ -444,8 +452,8 @@ db.v("select dc_set_prompt(%s,%s,'Bagel shop')", (nid, pid), uid=users[2])
 db.q("update checkins set status='pending', confirmed_at=null where user_id=%s and venue_id=%s", (users[3], vid))
 db.q("update dc_players set score = 999999 where night_id=%s and user_id=%s", (nid, users[3]))
 n = run_night(nid, users, write_skip=0)
-r3 = db.q("select subject_user_id is not null from dc_night_questions where night_id=%s and round_no=3 order by q_no", (nid,))
-check("round 3 with 2 opted-in players: 2 player questions + 3 general",
+r3 = db.q("select subject_user_id is not null from dc_night_questions where night_id=%s and round_no=4 order by q_no", (nid,))
+check("player round (round 4) with 2 opted-in players: 2 player questions + 3 general",
       [x[0] for x in r3] == [True, True, False, False, False], str(r3))
 pl = {r[0]: (r[1], r[2]) for r in db.q("select user_id::text, place, eligible from dc_players where night_id=%s", (nid,))}
 check("pending check-in at the end: on the board, no place", pl[users[3]][0] is None and pl[users[3]][1] is False)
@@ -689,7 +697,7 @@ def on_phase(n):
                 seen["after_hide"].append(u)
         if hidden["done"] and key[pu[1]] in photo_keys(db.v("select dc_tv(%s)", (n["room_code"],))):
             seen["after_hide"].append("tv")
-    if n["phase"] == "write" and n["round_no"] == 3:
+    if n["phase"] == "write" and n["round_no"] == 4:
         st = state(nid, pu[0])
         if st["question"].get("about") and st["question"].get("about_photo"):
             seen["r3_photo"] = st["question"]["about_photo"]
@@ -718,12 +726,12 @@ n = run_night(nid, pu[:4], write_skip=0, on_phase=on_phase)
 skip_rounds = sorted({r[0] for r in db.q(
     "select q.round_no from dc_fakes f join dc_night_questions q on q.id=f.nq_id where q.night_id=%s and f.user_id=%s", (nid, pu[2]))})
 skip_votes = db.v("select count(*) from dc_votes v join dc_night_questions q on q.id=v.nq_id where q.night_id=%s and v.user_id=%s", (nid, pu[2]))
-check("a player who skips the selfie writes in every round and votes", skip_rounds == [1, 2, 3] and skip_votes >= 10,
+check("a player who skips the selfie writes in every round and votes", skip_rounds == [1, 2, 3, 4] and skip_votes >= 10,
       f"{skip_rounds} {skip_votes}")
 check("night with selfies finished", n["status"] == "finished", n["status"])
 check("reveals carry a photo (or null for initials) for every author and every fooled player",
-      seen["reveals"] == 15 and not seen["bad"], f"{seen['reveals']} {seen['bad'][:3]}")
-check("round 3: the featured player's photo shows with their question (phones and TV)",
+      seen["reveals"] == 20 and not seen["bad"], f"{seen['reveals']} {seen['bad'][:3]}")
+check("player round: the featured player's photo shows with their question (phones and TV)",
       seen["r3_photo"] == key[pu[3]] and seen["r3_tv"] == key[pu[3]], str(seen))
 check("hiding a photo: staff call works and broadcasts to the night's channel", hidden.get("ok") and hidden.get("broadcast"), str(hidden))
 check("a hidden photo is gone from every phone and the TV right away", hidden.get("gone_now") is True, str(hidden))
@@ -821,7 +829,7 @@ def leave_phase(n):
         db.v("select dc_leave(%s)", (nid,), uid=lu[2])
         marks["l2"] = had == 1 and db.v("select count(*) from dc_vote_sets where nq_id=%s and user_id=%s", (nq, lu[2])) == 0
         marks["l2_score"] = db.v("select score from dc_players where night_id=%s and user_id=%s", (nid, lu[2]))
-    if n["phase"] == "break" and n["round_no"] == 1:
+    if n["phase"] == "scores" and n["round_no"] == 1:
         names = [x["name"] for x in state(nid, lu[0])["leaderboard"]]
         marks["board"] = "LV1 S." not in names and "LV2 S." not in names
         marks["tvcount"] = db.v("select dc_tv(%s)", (code,))["players"]
@@ -1015,8 +1023,9 @@ for case in ("closing", "open"):
     nid = start_night(vid, cu, lat, lon)
     run_night(nid, cu, write_skip=0)
     start = to_dt(night(nid)["rematch_ends_at"])
-    # The rematch runs 50 min (3 rounds of 5 x 2 min + two 10-min breaks).
-    close = start + (timedelta(minutes=30) if case == "closing" else timedelta(minutes=90))
+    # The rematch (write time 5 s from the earlier section) runs 21 min: 3 rounds of 5 x 80 s and two
+    # 30-second score screens, no break.
+    close = start + (timedelta(minutes=15) if case == "closing" else timedelta(minutes=90))
     set_hours(vid, local_time(vid, start - timedelta(hours=3)), local_time(vid, close))
     vote(nid, cu)
     r = to_decision(nid)
@@ -1274,6 +1283,209 @@ jump_to_end(pn)
 
 db.q("update app_config set value='45' where key='dc_write_secs'")
 db.q("update app_config set value='1000' where key='dc_pts_truth'")
+
+# ---------------------------------------------------------------------------------------------
+print("== Four rounds: calendar length, prompts window, rematch shape")
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+n0 = night(nid)
+check("a new night gets 4 rounds from dc_rounds", n0["rounds"] == 4, str(n0["rounds"]))
+evlen = lambda n_: db.v("select extract(epoch from ends_at - starts_at)::int from events where id=%s", (n_["event_id"],))
+# 4 rounds x 5 x 120 s + 600 s break + 10 s lie of the half + two 30 s score screens = 3,070 s -> 55 min.
+check("calendar event lasts as long as the night can run (55 min)", evlen(n0) == 3300, str(evlen(n0)))
+db.v("select dc_set_break(%s, 20)", (nid,), uid=ADMIN)
+check("  ...and grows when staff lengthen the break (20 min -> 65 min)", evlen(night(nid)) == 3900, str(evlen(night(nid))))
+fu = make_users(4, "fr")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, fu, lat, lon)
+for u in fu:
+    confirm_checkin(u, vid)
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+pid = db.v("select id from dc_prompts order by sort limit 1")
+run_night(nid, fu, write_skip=0, stop=lambda n_: n_["round_no"] == 3 and n_["phase"] == "write")
+r = db.v("select dc_set_prompt(%s,%s,'Paper route')", (nid, pid), uid=fu[0])
+check("prompts are still accepted in round 3", r["ok"] is True, str(r))
+run_night(nid, fu, write_skip=0, stop=lambda n_: n_["round_no"] == 4)
+r = db.v("select dc_set_prompt(%s,%s,'Bagel shop')", (nid, pid), uid=fu[1])
+check("  ...and refused once round 4 (the player round) starts", r["ok"] is False and r["reason"] == "too_late", str(r))
+check("  ...round 4 opens with the player who answered", db.v(
+    "select subject_user_id::text from dc_night_questions where night_id=%s and round_no=4 and q_no=1", (nid,)) == fu[0])
+n = run_night(nid, fu, write_skip=0)
+check("four-round night finished", n["status"] == "finished", n["status"])
+finished_night = nid
+
+# A rematch: 3 rounds, score screens after rounds 1 and 2, no break, player round last.
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+db.q("update dc_nights set rounds = 3, parent_night_id = %s, root_night_id = %s where id = %s", (finished_night, finished_night, nid))
+ru3 = make_users(4, "rr")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, ru3, lat, lon)
+db.v("select dc_set_prompt(%s,%s,'Dishwasher')", (nid, pid), uid=ru3[0])
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+log = []
+log_start[nid] = db.now
+n = run_night(nid, ru3, write_skip=0, log=log)
+between = [(p, r_) for (p, r_, _), _ in log if p in ("break", "scores", "halflie")]
+mults = db.q("select distinct round_no, multiplier from dc_night_questions where night_id = %s order by 1", (nid,))
+check("rematch: score screens after rounds 1 and 2, no break", between == [("scores", 1), ("scores", 2)], str(between))
+check("rematch: multipliers 1, 2, 3 and 15 questions", [tuple(m) for m in mults] == [(1, 1), (2, 2), (3, 3)]
+      and db.v("select count(*) from dc_night_questions where night_id=%s", (nid,)) == 15, str(mults))
+check("rematch: round 3 is the player round", db.v(
+    "select subject_user_id::text from dc_night_questions where night_id=%s and round_no=3 and q_no=1", (nid,)) == ru3[0])
+
+# Score screens: leaderboard, my place and what the next round counts, on phones and the TV; no promos.
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+su = make_users(12, "ss")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, su, lat, lon)
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+run_night(nid, su, write_skip=0, stop=lambda n_: n_["phase"] == "scores")
+st = state(nid, su[11])
+tv = db.v("select dc_tv(%s)", (night(nid)["room_code"],))
+want_rank = db.v("""select rk from (select user_id, row_number() over (order by score desc, fooled_total desc, joined_at, user_id) rk
+                     from dc_players where night_id=%s and left_at is null) x where user_id=%s""", (nid, su[11]))
+check("scores screen: top 10 on phones and TV", len(st["leaderboard"]) == 10 and len(tv["leaderboard"]) == 10)
+check("  ...the player's own place, even outside the top 10", st["my_rank"] == want_rank, f"{st.get('my_rank')} vs {want_rank}")
+check("  ...round 2 is next and counts 2 times", st["next_round"] == 2 and st["next_mult"] == 2 and tv["next_round"] == 2, str((st.get("next_round"), st.get("next_mult"))))
+check("  ...no promos on the scores screen", not tv["promos"]["images"] and not st["promos"]["images"])
+check("  ...30 seconds long", abs((to_dt(night(nid)["phase_ends_at"]) - db.now).total_seconds() - 30) < 0.01)
+
+# ---------------------------------------------------------------------------------------------
+print("== People you've fooled")
+for a_, b_ in ((0, 10), (9, 10), (10, 25), (24, 25), (25, 50), (49, 50), (50, 100), (99, 100), (100, 200), (250, 300)):
+    check(f"next milestone after {a_} is {b_}", db.v("select dc_fool_next(%s)", (a_,)) == b_)
+for a_, b_, w_ in ((8, 12, 10), (5, 9, None), (40, 120, 100), (20, 60, 50), (199, 210, 200), (0, 0, None)):
+    check(f"going from {a_} to {b_} passes {w_}", db.v("select dc_fool_passed(%s,%s)", (a_, b_)) == w_)
+u0 = fu[0]
+tot = db.v("""select sum(p.fooled_total) from dc_players p join dc_nights n on n.id=p.night_id join venues v on v.id=n.venue_id
+              where p.user_id=%s and n.status='finished' and v.test_owner is null""", (u0,))
+st = state(finished_night, u0)
+tonight = db.v("select fooled_total from dc_players where night_id=%s and user_id=%s", (finished_night, u0))
+check("final screen: tonight's count and the all-time count", st["fooled"]["tonight"] == tonight and st["fooled"]["all"] == tot,
+      str((st.get("fooled"), tonight, tot)))
+my = db.v("select dc_my_liebation()", uid=u0)
+check("You tab: all-time count and the next milestone", my["fooled"] == tot and my["next"] == db.v("select dc_fool_next(%s)", (tot,))
+      and my["to_next"] == my["next"] - tot and my["played"] >= 1, str(my))
+newbie = make_users(1, "nb")[0]
+check("You tab for someone who never played: 0 nights", db.v("select dc_my_liebation()", uid=newbie)["played"] == 0)
+fv = night(finished_night)["venue_id"]
+db.q("update venues set test_owner = %s where id = %s", (ADMIN, fv))
+check("test brewery nights don't count toward all time", db.v("select dc_my_liebation()", uid=u0)["fooled"] == tot - tonight)
+db.q("update venues set test_owner = null where id = %s", (fv,))
+# Lobby line: all-time so far (a fresh lobby for u0).
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, [u0, newbie], lat, lon)
+st = state(nid, u0)
+check("lobby: all-time count and how many to the next milestone", st["fooled"]["all"] == tot and st["fooled"]["to_next"] == my["to_next"], str(st.get("fooled")))
+check("lobby: a first-timer has 0", state(nid, newbie)["fooled"]["all"] == 0)
+db.v("select dc_cancel_night(%s)", (nid,), uid=ADMIN)
+# A milestone reached tonight shows on the final screen.
+vid, lat, lon = make_venue("dcsim_clt")
+nid = schedule(vid)
+mu = make_users(3, "ms")
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+join(nid, mu, lat, lon)
+db.now = to_dt(night(nid)["starts_at"]); advance(nid)
+n = run_night(nid, mu, write_skip=0)
+db.q("update dc_players set fooled_total = 12 where night_id=%s and user_id=%s", (nid, mu[0]))
+st = state(nid, mu[0])
+check("final screen: 0 -> 12 tonight passes the 10 milestone", st["fooled"]["passed"] == 10 and st["fooled"]["all"] == 12, str(st.get("fooled")))
+
+# ---------------------------------------------------------------------------------------------
+print("== Lie of the half")
+def half_night(n_players, tag):
+    vid_, lat_, lon_ = make_venue("dcsim_den")
+    nid_ = schedule(vid_)
+    us = make_users(n_players, tag)
+    db.now = to_dt(night(nid_)["phase_ends_at"]); advance(nid_)
+    join(nid_, us, lat_, lon_)
+    db.now = to_dt(night(nid_)["starts_at"]); advance(nid_)
+    run_night(nid_, us, write_skip=0, stop=lambda n_: n_["phase"] == "break")
+    return nid_, us
+
+
+nid, hu = half_night(5, "hl")
+n = night(nid)
+check("the break follows round 2", n["phase"] == "break" and n["round_no"] == 2, str((n["phase"], n["round_no"])))
+ranked = n["half_lies"] or []
+fooled_of = {r_[0]: r_[1] for r_ in db.q("""select f.id::text, (select count(*) from dc_votes v where v.fake_id = f.id)
+                                           from dc_fakes f join dc_night_questions q on q.id=f.nq_id where q.night_id=%s""", (nid,))}
+rounds_of = {r_[0]: r_[1] for r_ in db.q("""select f.id::text, q.round_no from dc_fakes f join dc_night_questions q on q.id=f.nq_id
+                                           where q.night_id=%s and f.kind='player'""", (nid,))}
+check("ranked by players fooled", [fooled_of[x] for x in ranked] == sorted([fooled_of[x] for x in ranked], reverse=True), str(ranked[:3]))
+check("only player lies from rounds 1 and 2", ranked and all(rounds_of.get(x) in (1, 2) for x in ranked))
+st = state(nid, hu[0])
+opts = st["half_lie"]["options"]
+own = {r_[0] for r_ in db.q("select f.id::text from dc_fakes f join dc_night_questions q on q.id=f.nq_id where q.night_id=%s and f.user_id=%s", (nid, hu[0]))}
+check("a phone gets 2 to 8 lies, each with its question", 2 <= len(opts) <= 8 and all(o["question"] for o in opts), str(len(opts)))
+check("  ...never the player's own", not any(o["id"] in own for o in opts))
+check("  ...in ranked order", [o["id"] for o in opts] == [x for x in ranked if x not in own][:8])
+r = db.v("select dc_half_vote(%s,%s)", (nid, next(iter(own))), uid=hu[0])
+check("voting for your own lie is refused", r["ok"] is False and r["reason"] == "not_an_option", str(r))
+pick = {u: [o["id"] for o in state(nid, u)["half_lie"]["options"]] for u in hu}
+common = [x for x in pick[hu[0]] if all(x in pick[u] for u in hu[1:4])]
+win = common[0]
+other = next(x for x in pick[hu[4]] if x != win)
+for u in hu[:4]:
+    db.v("select dc_half_vote(%s,%s)", (nid, other if u == hu[0] else win), uid=u)
+db.v("select dc_half_vote(%s,%s)", (nid, win), uid=hu[0])     # changed their mind
+db.v("select dc_half_vote(%s,%s)", (nid, other), uid=hu[4])
+check("a vote can be changed during the break", db.v("select fake_id::text from dc_half_votes where night_id=%s and user_id=%s", (nid, hu[0])) == win)
+check("  ...one vote per player", db.v("select count(*) from dc_half_votes where night_id=%s", (nid,)) == 5)
+check("TV doesn't show the vote during the break", "half_winners" not in db.v("select dc_tv(%s)", (n["room_code"],)))
+db.now = to_dt(night(nid)["phase_ends_at"]); r = advance(nid)
+tv = db.v("select dc_tv(%s)", (n["room_code"],))
+w = tv.get("half_winners") or []
+author = db.v("select dc_label(%s, user_id) from dc_fakes where id=%s", (nid, win))
+check("break ends: the winner shows for 10 s before round 3", r == "halflie" and abs((to_dt(night(nid)["phase_ends_at"]) - db.now).total_seconds() - 10) < 0.01, r)
+check("  ...TV: the lie, its question, its author and the vote count",
+      len(w) == 1 and w[0]["votes"] == 4 and w[0]["question"] and w[0]["authors"][0]["name"] == author, str(w))
+check("  ...phones see it too", state(nid, hu[1]).get("half_winners") == w)
+r = db.v("select dc_half_vote(%s,%s)", (nid, other), uid=hu[1])
+check("  ...voting is closed after the break", r["ok"] is False and r["reason"] == "closed", str(r))
+db.now = to_dt(night(nid)["phase_ends_at"]); r = advance(nid)
+check("then round 3 opens", r == "write" and night(nid)["round_no"] == 3, r)
+n = run_night(nid, hu, write_skip=0)
+check("lie-of-the-half night finished", n["status"] == "finished")
+
+# A tie shows both lies.
+nid, hu = half_night(4, "ht")
+pick = {u: [o["id"] for o in state(nid, u)["half_lie"]["options"]] for u in hu}
+a_, b_ = pick[hu[0]][0], next(x for x in pick[hu[1]] if x != pick[hu[0]][0])
+db.v("select dc_half_vote(%s,%s)", (nid, a_), uid=hu[0])
+db.v("select dc_half_vote(%s,%s)", (nid, b_), uid=hu[1])
+db.now = to_dt(night(nid)["phase_ends_at"]); advance(nid)
+w = db.v("select dc_tv(%s)", (night(nid)["room_code"],)).get("half_winners") or []
+check("a tie shows both lies", len(w) == 2 and all(x["votes"] == 1 for x in w), str(w))
+db.v("select dc_cancel_night(%s)", (nid,), uid=ADMIN)
+
+# No votes: straight into round 3. Under 2 lies: no vote at all.
+nid, hu = half_night(4, "hn")
+db.now = to_dt(night(nid)["phase_ends_at"]); r = advance(nid)
+check("no votes: the break goes straight to round 3", r == "write" and night(nid)["round_no"] == 3, r)
+db.v("select dc_cancel_night(%s)", (nid,), uid=ADMIN)
+nid, hu = half_night(4, "h1")
+keep = db.v("select f.id::text from dc_fakes f join dc_night_questions q on q.id=f.nq_id where q.night_id=%s and f.kind='player' limit 1", (nid,))
+db.q("""update dc_fakes f set hidden = true from dc_night_questions q where q.id=f.nq_id and q.night_id=%s and f.kind='player' and f.id <> %s""", (nid, keep))
+db.q("select dc_half_pick(%s)", (nid,))
+check("fewer than 2 lies: no vote", night(nid)["half_lies"] == [] and state(nid, hu[0])["half_lie"] is None, str(night(nid)["half_lies"]))
+db.v("select dc_cancel_night(%s)", (nid,), uid=ADMIN)
+# A lie hidden by staff during the break drops off phones and can't win.
+nid, hu = half_night(4, "hh")
+opts0 = [o["id"] for o in state(nid, hu[0])["half_lie"]["options"]]
+for u in hu[1:]:
+    o_ = [o["id"] for o in state(nid, u)["half_lie"]["options"]]
+    if opts0[0] in o_:
+        db.v("select dc_half_vote(%s,%s)", (nid, opts0[0]), uid=u)
+db.v("select dc_hide_fake(%s)", (opts0[0],), uid=ADMIN)
+check("a lie hidden by staff drops off the vote", opts0[0] not in [o["id"] for o in (state(nid, hu[0])["half_lie"] or {"options": []})["options"]])
+db.now = to_dt(night(nid)["phase_ends_at"]); r = advance(nid)
+check("  ...and can't win (no other votes: straight to round 3)", r == "write", r)
+db.v("select dc_cancel_night(%s)", (nid,), uid=ADMIN)
 
 print()
 print(f"{len(FAILS)} failed" if FAILS else "All checks passed")

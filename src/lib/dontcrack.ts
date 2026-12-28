@@ -6,7 +6,8 @@
 // at zero; the server moves the night once however many phones call. Changes arrive on the
 // night's private Realtime channel; if nothing has arrived for 10 seconds we read dc_state anyway.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { AppState, Platform } from 'react-native';
 
 import { supabase } from '@/lib/supabase';
 
@@ -58,8 +59,9 @@ export function currentPromo(p: DcPromos | undefined, offsetMs: number) {
 export type DcState = {
   night_id: number; venue_id: string; venue: string; starts_at: string; mode: 'family' | 'after_dark';
   status: 'scheduled' | 'lobby' | 'live' | 'paused' | 'finished' | 'cancelled';
-  phase: 'lobby' | 'write' | 'vote' | 'reveal' | 'break' | 'final';
-  round: number; q: number; ends_at: string | null; paused_remaining_ms: number | null; server_now: string;
+  phase: 'lobby' | 'write' | 'vote' | 'reveal' | 'scores' | 'break' | 'halflie' | 'final';
+  /** rounds: this night's round count; the last one is the player round. break_secs: this night's break. */
+  round: number; q: number; rounds?: number; break_secs?: number; ends_at: string | null; paused_remaining_ms: number | null; server_now: string;
   room_code: string | null; players: number; joined: boolean; left?: boolean; staff: boolean; tv_url: string;
   /** One of the first 3 players still in the night: only they (and the TV) call dc_advance. */
   advancer?: boolean;
@@ -78,7 +80,25 @@ export type DcState = {
   best_lie?: { text: string; fooled: number } | null; badge_earned?: boolean | null;
   rematch?: DcRematch | null; rematch_of?: number | null; after_dark_requested?: boolean;
   league?: { market: string; rank: number; of: number } | null;
+  /** Between rounds: the next round, what it counts, and this player's place right now. */
+  next_round?: number; next_mult?: number; my_rank?: number | null;
+  /** Lie of the half (break): up to 8 lies to pick the funniest from, and the winners after. */
+  half_lie?: { options: DcHalfOption[]; my_vote: string | null } | null;
+  half_winners?: DcHalfWinner[];
+  /** People this player has fooled: all time (real breweries, finished nights) and tonight. */
+  fooled?: { all: number; tonight: number; next: number; to_next: number; test_venue: boolean; passed: number | null };
 };
+export type DcHalfOption = { id: string; text: string; question: string };
+export type DcHalfWinner = { text: string; question: string; votes: number; authors: { name: string; photo: string | null }[] };
+export async function dcHalfVote(night: number, fake: string) {
+  return unwrap(await supabase.rpc('dc_half_vote', { p_night: night, p_fake: fake })) as { ok: boolean; reason?: string };
+}
+/** You tab: people this player has fooled, all time, and the next milestone. */
+export async function dcMyLiebation() {
+  return unwrap(await supabase.rpc('dc_my_liebation')) as { played: number; fooled: number; next: number; to_next: number } | null;
+}
+/** "Round 3 counts triple": how a multiplier reads in a sentence. */
+export const timesWord = (m: number) => (m === 2 ? 'double' : m === 3 ? 'triple' : `${m} times`);
 /** The "Play again?" vote after the final screen. */
 export type DcRematch = {
   state: 'voting' | 'created' | 'declined'; reason: 'not_enough' | 'max' | 'closing' | null;
@@ -139,7 +159,7 @@ export const DC_REASON: Record<string, string> = {
   over: 'This game night is over.',
   not_found: 'This game night isn’t available.',
   signed_out: 'Sign in on the You tab to play.',
-  too_late: 'Round 3 has started, so prompts are closed.',
+  too_late: 'The player round has started, so prompts are closed.',
   answered_tonight: 'You answered that one earlier tonight. Pick a different prompt.',
   not_joined: 'Only players from this game can vote.',
 };
@@ -229,6 +249,39 @@ export function useNight(night: number | null) {
   }, [night, load]);
 
   return { st, left, reload: load };
+}
+
+/** "Back in 2 minutes": a local notification 2 minutes before the break ends, for breaks of 3
+ * minutes or more. Rescheduled when the break's end moves (staff changed its length), cancelled
+ * when the break is over, paused or cancelled, or the player leaves. A change made while the app
+ * is in the background reaches the phone only when the app is opened again. */
+export function useBreakReminder(st: DcState | null) {
+  const night = st?.night_id;
+  const on = !!st && st.joined && st.status === 'live' && st.phase === 'break' && (st.break_secs ?? 0) >= 180 && !!st.ends_at;
+  const endsAt = on ? st!.ends_at : null;
+  const next = st ? (st.next_round ?? st.round + 1) : null;
+  const serverNow = st?.server_now;
+  useEffect(() => {
+    if (!night || Platform.OS === 'web') return;
+    if (!endsAt) { cancelBreakReminder(night); return; }
+    const offset = serverNow ? new Date(serverNow).getTime() - Date.now() : 0;
+    const when = new Date(new Date(endsAt).getTime() - offset - 120000);
+    if (when.getTime() <= Date.now() + 5000) { cancelBreakReminder(night); return; }
+    (async () => {
+      const perm = await Notifications.getPermissionsAsync().catch(() => null);
+      const granted = perm?.granted || (perm?.canAskAgain && (await Notifications.requestPermissionsAsync().catch(() => null))?.granted);
+      if (!granted) return;
+      await Notifications.scheduleNotificationAsync({
+        identifier: `dc-break-${night}`,
+        content: { title: 'Liebation', body: `Round ${next} starts in 2 minutes.`, data: { dcNight: night } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: when },
+      }).catch(() => {});
+    })();
+  }, [night, endsAt, next, serverNow]);
+}
+export function cancelBreakReminder(night: number) {
+  if (Platform.OS === 'web') return;
+  Notifications.cancelScheduledNotificationAsync(`dc-break-${night}`).catch(() => {});
 }
 
 // Staff -----------------------------------------------------------------------------------------

@@ -188,10 +188,10 @@ function Schedule({ onDone }: { onDone: () => void }) {
         <Chip label="Family" on={mode === 'family'} onPress={() => setMode('family')} />
         <Chip label="After Dark" on={mode === 'after_dark'} onPress={() => setMode('after_dark')} />
       </View>
-      <ThemedText type="smallBold" nativeID="lbl-b">Break between rounds (minutes)</ThemedText>
+      <ThemedText type="smallBold" nativeID="lbl-b">Break after round 2 (minutes)</ThemedText>
       <TextInput accessibilityLabelledBy="lbl-b" style={input} value={breakMins} onChangeText={setBreakMins} keyboardType="decimal-pad" placeholder="10" placeholderTextColor={theme.textSecondary} />
       {!(Number(breakMins) >= 0.5 && Number(breakMins) <= 60) && <ThemedText type="small" themeColor="brand">Between 0.5 and 60 minutes.</ThemedText>}
-      <ThemedText type="smallBold" nativeID="lbl-p">Brewery promo (shown in the lobby and breaks)</ThemedText>
+      <ThemedText type="smallBold" nativeID="lbl-p">Tonight’s special (optional)</ThemedText>
       <TextInput accessibilityLabelledBy="lbl-p" style={input} value={promo} onChangeText={setPromo} multiline placeholder="e.g. $5 pints of the IPA until 9" placeholderTextColor={theme.textSecondary} />
       {promoList.length ? (
         <>
@@ -255,7 +255,7 @@ function BreakControl({ id, secs, onSaved }: { id: number; secs: number | null; 
   return (
     <View style={{ gap: 6 }}>
       <ThemedText type="smallBold" nativeID={`lbl-brk-${id}`}>
-        Break between rounds: {current ? `${Math.round((current / 60) * 10) / 10} min` : '…'}{secs == null ? ' (shared setting)' : ''}
+        Break: {current ? `${Math.round((current / 60) * 10) / 10} min` : '…'}{secs == null ? ' (shared setting)' : ''}
       </ThemedText>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
         <TextInput accessibilityLabelledBy={`lbl-brk-${id}`} style={input} value={val} onChangeText={setVal} keyboardType="decimal-pad"
@@ -335,7 +335,7 @@ function NightControl({ id, onBack }: { id: number; onBack: () => void }) {
       <Heading>Players ({d.players.length})</Heading>
       {d.players.map((p, i) => (
         <ThemedText key={i} type="small">
-          {p.place ? `#${p.place} ` : ''}{p.name} · {p.score.toLocaleString()}{p.staff ? ' · staff' : ''}{p.left ? ' · left' : ''}{p.opted_in ? ' · round 3 prompt' : ''}
+          {p.place ? `#${p.place} ` : ''}{p.name} · {p.score.toLocaleString()}{p.staff ? ' · staff' : ''}{p.left ? ' · left' : ''}{p.opted_in ? ' · prompt answered' : ''}
           {' · '}{p.method === 'room_code' ? 'code' : 'location'}{p.checked_in ? ' · checked in' : ' · not checked in'}
         </ThemedText>
       ))}

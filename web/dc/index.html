@@ -122,6 +122,7 @@ async function loadOnce() {
 function keysOnScreen() {
   const k = (t.people || []).map((p) => p.photo);
   (t.reveal || []).forEach((o) => k.push(...(o.author_photos || []), ...(o.fooled_photos || [])));
+  (t.half_winners || []).forEach((w) => (w.authors || []).forEach((a) => k.push(a.photo)));
   k.push(t.about_photo);
   return k.filter(Boolean);
 }
@@ -212,10 +213,21 @@ function rematch(r) {
   return '<div class="card" style="margin:2vh 0;font-size:4vh;font-weight:800">' + r.yes + (r.yes === 1 ? ' wants' : ' want') +
     ' a rematch <span class="muted" style="font-size:3vh;font-weight:400">· ' + r.need + ' needed · vote Play again? on your phone</span></div>';
 }
+// "Round 3 counts triple" / "4 times".
+const times = (m) => (m === 2 ? 'double' : m === 3 ? 'triple' : m + ' times');
+// The brewery's special for the night (schedule form, optional).
+function special(vh) { return t.promo ? '<div class="card" style="font-size:' + vh + 'vh"><div class="lbl" style="margin-bottom:.6vh">TONIGHT’S SPECIAL</div>' + esc(t.promo) + '</div>' : ''; }
+function nextRound() {
+  const n = t.next_round || (t.round + 1), last = t.rounds || 3;
+  return '<div class="card"><div style="font-size:3.4vh;font-weight:800">Round ' + n + ' is next. It counts ' + times(t.next_mult || n) + '.</div>' +
+    (t.phase === 'break' ? '<div class="muted">On your phone: vote for the lie of the half.</div>' : '') +
+    ((t.phase === 'break' || n === last) ? '<div class="muted">Answer a prompt in the app for a chance to be a question in round ' + last + '.</div>' : '') + '</div>';
+}
 function render() {
-  const live = t.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(t.phase);
+  const live = t.status === 'live' && ['write', 'vote', 'reveal', 'scores', 'break', 'halflie'].includes(t.phase);
   const eb = ' · ' + t.venue.toUpperCase() + (t.league && t.league.reigning ? ' · 👑 REIGNING CHAMPION' : '') +
-    (t.phase === 'break' ? ' · BREAK' : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
+    (t.phase === 'break' ? ' · BREAK' : t.phase === 'scores' ? ' · SCORES AFTER ROUND ' + t.round : t.phase === 'halflie' ? ' · LIE OF THE HALF'
+      : live ? ' · ROUND ' + t.round + ' · QUESTION ' + t.q + ' OF 5' : '');
   if ($('eyebrow').dataset.k !== eb) { $('eyebrow').dataset.k = eb; $('eyebrow').textContent = eb.replace(/^ · /, ''); }
   let h = '';
   if (t.status === 'cancelled') h = '<h1>Tonight’s game night was cancelled.</h1>';
@@ -231,7 +243,7 @@ function render() {
       '<h1 style="margin-top:3vh">' + t.players + (t.players === 1 ? ' player' : ' players') + ' in</h1>' +
       (t.people ? '<div class="lbl" style="margin-top:2vh;text-transform:none">' + dw('lie·nup') + '</div><div class="wall" style="margin-top:1vh;max-height:38vh">' + t.people.map((p) => '<div class="p">' + face(p.name, p.photo, 13) + '<div class="nm">' + esc(p.name) + '</div></div>').join('') + '</div>'
                 : '<div class="names" style="margin-top:2vh">' + (t.names || []).map(esc).join(' · ') + '</div>') +
-      (t.promo ? '<div class="card" style="margin-top:3vh;font-size:3vh">' + esc(t.promo) + '</div>' : '') + '</div>' +
+      (t.promo ? '<div style="margin-top:3vh">' + special(3) + '</div>' : '') + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:2vh"><div class="card"><div style="font-size:3vh;font-weight:800">How to play</div>' +
       '<div class="muted">Everyone writes a fake answer. Then pick the real one. 1,000 points for the truth, 500 for every player your lie fools.</div></div>' + qr() + '</div></div>';
   } else if (t.status === 'paused') {
@@ -254,11 +266,23 @@ function render() {
           (o.kind === 'player' ? faces(o.authors, o.author_photos, 7).replace('class="faces"', 'class="faces" style="margin:0"') : '') +
           '<div class="lbl">' + esc(lbl) + '</div></div><div class="t">' + esc(o.text) + '</div>' + faces(o.fooled, o.fooled_photos, 5) + '<div class="who">' + esc(who) + '</div></div>';
       }).join('') + '</div>';
+  } else if (t.phase === 'scores') {
+    // Short screen between rounds: no promos.
+    h = '<div class="grid"><div class="card"><div class="lbl" style="margin-bottom:1vh;text-transform:none">' + dw('lie·derboard') + '</div>' + board(t.leaderboard) + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:2vh">' + nextRound() + qr() + '</div></div>';
   } else if (t.phase === 'break') {
     h = '<div class="grid"><div class="card"><div class="lbl" style="margin-bottom:1vh;text-transform:none">' + dw('lie·derboard') + '</div>' + board(t.leaderboard) + '</div>' +
-      '<div style="display:flex;flex-direction:column;gap:2vh">' + (t.promo ? '<div class="card" style="font-size:3.4vh">' + esc(t.promo) + '</div>' : '') +
-      '<div class="card"><div style="font-size:3vh;font-weight:800">Round ' + (t.round + 1) + ' counts ' + (t.round + 1 === 2 ? 'double' : 'triple') + '</div>' +
-      (t.round + 1 === 3 ? '<div class="muted">Answer a prompt in the app for a chance to be a question.</div>' : '') + '</div>' + qr() + '</div></div>';
+      '<div style="display:flex;flex-direction:column;gap:2vh">' + special(3.4) +
+      nextRound() + qr() + '</div></div>';
+  } else if (t.phase === 'halflie') {
+    const w = t.half_winners || [];
+    h = '<div class="lbl">LIE OF THE HALF' + (w.length > 1 ? ' · IT’S A TIE' : '') + '</div>' +
+      w.map((x) => '<div class="card opt truth" style="margin-top:2vh"><div class="t" style="font-size:' + (w.length > 1 ? 6 : 9) + 'vh;font-weight:800">“' + esc(x.text) + '”</div>' +
+        '<div class="muted" style="font-size:3vh;margin:1vh 0 1.6vh">' + esc(x.question) + '</div>' +
+        '<div style="display:flex;align-items:center;gap:1.4vw">' + faces(x.authors.map((a) => a.name), x.authors.map((a) => a.photo), w.length > 1 ? 8 : 12).replace('class="faces"', 'class="faces" style="margin:0"') +
+        '<div style="font-size:4vh;font-weight:800">' + x.authors.map((a) => esc(a.name)).join(' & ') + '</div>' +
+        '<div class="muted" style="font-size:3vh">· ' + x.votes + (x.votes === 1 ? ' vote' : ' votes') + '</div></div></div>').join('') +
+      '<div style="margin-top:auto;font-size:5vh;font-weight:800">Round ' + (t.next_round || t.round + 1) + ' starts in a moment</div>';
   }
   const k = h;
   if (k !== lastKey) { $('view').innerHTML = h; lastKey = k; }
