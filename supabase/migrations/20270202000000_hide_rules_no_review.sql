@@ -4,6 +4,7 @@
 -- to production again; it's here so a fresh database matches production.
 --
 -- 1. email_aubrey: SendGrid click and open tracking off (the tracking links didn't load).
+--    email_aubrey_csv the same (Aubrey, Dec 28; live migration email_aubrey_csv_no_click_tracking).
 -- 2. Hide rules: Aubrey doesn't review venues; community re-adds undo mistakes.
 --    - hide_candidates also hides other_business, moved and closed_unclear flags, and unreachable
 --      flags when the venue has an Instagram handle.
@@ -41,6 +42,36 @@ begin
         'open_tracking', jsonb_build_object('enable', false))));
 exception when others then
   raise warning 'email_aubrey failed: %', sqlerrm;        -- an email problem never blocks the app
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.email_aubrey_csv(p_subject text, p_body text, p_filename text, p_csv text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare k text;
+begin
+  select decrypted_secret into k from vault.decrypted_secrets where name = 'sendgrid_api_key';
+  if k is null then return; end if;
+  perform net.http_post(
+    url := 'https://api.sendgrid.com/v3/mail/send',
+    headers := jsonb_build_object('Authorization', 'Bearer ' || k, 'Content-Type', 'application/json'),
+    body := jsonb_build_object(
+      'personalizations', jsonb_build_array(jsonb_build_object('to', jsonb_build_array(jsonb_build_object('email', 'aperry@crackem.beer')))),
+      'from', jsonb_build_object('email', 'alerts@whatscrackin.us', 'name', 'Crackem app'),
+      'subject', p_subject,
+      'content', jsonb_build_array(jsonb_build_object('type', 'text/plain', 'value', p_body)),
+      'attachments', jsonb_build_array(jsonb_build_object(
+        'content', translate(encode(convert_to(p_csv, 'UTF8'), 'base64'), E'\n', ''),
+        'type', 'text/csv', 'filename', p_filename, 'disposition', 'attachment')),
+      -- Aubrey, Dec 28: same as email_aubrey, no SendGrid click or open tracking.
+      'tracking_settings', jsonb_build_object(
+        'click_tracking', jsonb_build_object('enable', false, 'enable_text', false),
+        'open_tracking', jsonb_build_object('enable', false))));
+exception when others then
+  raise warning 'email_aubrey_csv failed: %', sqlerrm;
 end;
 $function$;
 
