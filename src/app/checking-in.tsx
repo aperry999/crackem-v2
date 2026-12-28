@@ -8,7 +8,7 @@ import { ASKABLE, confirmCheckIn, getVenue } from '@/lib/api';
 import { clock } from '@/lib/format';
 import { cancelReminder } from '@/lib/reminders';
 import { currentFix } from '@/lib/use-location';
-import { CHECKIN_FAIL } from '@/lib/checkin';
+import { CHECKIN_FAIL, offerPinReport } from '@/lib/checkin';
 
 /** The 15-minute timer: counts down, then confirms with a fresh location reading. */
 export default function CheckingIn() {
@@ -29,9 +29,11 @@ export default function CheckingIn() {
   async function confirm() {
     setBusy(true);
     try {
-      const r = await confirmCheckIn(checkin, await currentFix());
+      const fix = await currentFix();
+      const r = await confirmCheckIn(checkin, fix);
       if (!r.ok) {
         if (r.reason === 'not_yet' && r.ready_at) { setReady(new Date(r.ready_at)); return; }
+        if (r.reason === 'too_far' && offerPinReport(p.venueId, p.venue || r.venue_name, r.distance_m, fix)) return;
         const [title, body] = CHECKIN_FAIL[r.reason as keyof typeof CHECKIN_FAIL] ?? CHECKIN_FAIL.too_far;
         Alert.alert(title, r.reason === 'too_far' ? 'Looks like you’ve left. Check in again next time you’re there.' : body);
         return;

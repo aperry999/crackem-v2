@@ -61,7 +61,11 @@ export type VenueEvent = {
   category: string | null;
 };
 
-export type CheckInFailure = { ok: false; reason: 'too_far' | 'already_checked_in' | 'mock_location' | 'not_yet' | 'expired'; ready_at?: string };
+export type CheckInFailure = {
+  ok: false; reason: 'too_far' | 'already_checked_in' | 'mock_location' | 'not_yet' | 'expired'; ready_at?: string;
+  /** too_far only: metres from the pin, so the app can ask whether the pin is off. */
+  distance_m?: number; venue_name?: string;
+};
 export type CheckInDone = {
   ok: true; pending: false; checkin_id: number; first_visit: boolean; visited: number; total: number; reward_grant_id: number | null;
 };
@@ -314,6 +318,13 @@ export async function myCity(lat: number, lon: number) {
 export type SuggestKind = 'closed' | 'hours_wrong' | 'hours_right' | 'dogs' | 'kids' | 'location_wrong' | 'other';
 
 /** outcome: applied (shown now), hidden (closed: off the list at once, support checks), digest (Crackem reviews it). */
+/** "I'm at the brewery": files a pin report with their position (Aubrey reviews it; nothing moves). */
+export async function reportPin(venueId: string, fix: { lat: number; lon: number; accuracy?: number | null }) {
+  return unwrap(await supabase.rpc('report_pin', {
+    p_venue: venueId, p_lat: fix.lat, p_lon: fix.lon, p_accuracy: fix.accuracy ?? null,
+  })) as { ok: boolean; outcome?: string; reason?: string };
+}
+
 export async function suggestUpdate(venueId: string, kind: SuggestKind, value?: string | null, note?: string | null) {
   return unwrap(await supabase.rpc('suggest_update', {
     p_venue: venueId, p_kind: kind, p_value: value ?? null, p_note: note ?? null,

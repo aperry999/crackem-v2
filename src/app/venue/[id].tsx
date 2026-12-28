@@ -10,7 +10,7 @@ import { checkedInLabel, OpenDot } from '@/components/places-home';
 import { clock, weekHours } from '@/lib/format';
 import { drinkBadges, foodSummary, groupLabels, seatingBadges, type FoodTonight } from '@/lib/group-fit';
 import { currentFix, quickFix } from '@/lib/use-location';
-import { CHECKIN_FAIL } from '@/lib/checkin';
+import { CHECKIN_FAIL, offerPinReport } from '@/lib/checkin';
 import { IncentiveButton } from '@/components/incentive';
 import { TriviaCard } from '@/components/trivia-card';
 import { CrackitCard } from '@/components/crackit-card';
@@ -118,8 +118,10 @@ export default function VenueScreen() {
     }
     setBusy(true);
     try {
-      const r = await checkIn(id, await currentFix());
+      const fix = await currentFix();
+      const r = await checkIn(id, fix);
       if (!r.ok) {
+        if (r.reason === 'too_far' && offerPinReport(id, venue?.name ?? r.venue_name, r.distance_m, fix)) return;
         const [title, body] = CHECKIN_FAIL[r.reason as keyof typeof CHECKIN_FAIL] ?? CHECKIN_FAIL.too_far;
         Alert.alert(title, body);
         return;

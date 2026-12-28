@@ -38,9 +38,9 @@ export function useLocation() {
 }
 
 /** A fresh, accurate reading for check-ins. mocked = Android says a fake-GPS app supplied it. */
-export async function currentFix(): Promise<Coords & { mocked: boolean }> {
+export async function currentFix(): Promise<Coords & { mocked: boolean; accuracy: number | null }> {
   const p = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-  return { lat: p.coords.latitude, lon: p.coords.longitude, mocked: Boolean(p.mocked) };
+  return { lat: p.coords.latitude, lon: p.coords.longitude, mocked: Boolean(p.mocked), accuracy: p.coords.accuracy ?? null };
 }
 
 /** A quick reading for showing or hiding things (not for check-ins): recent cached fix if under
