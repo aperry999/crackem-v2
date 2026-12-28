@@ -23,12 +23,13 @@ Signs a brewery may be gone go to venue_site_flags:
   parked_domain   an expired, parked or for-sale page, on an address that is the brewery's own
   gambling_site   a gambling or spam page on the brewery's own address (Claude)
   closed          the site says this location closed for good (Claude, with the words)
-  moved           the site says it moved (review only)
-  closed_unclear  a closure is mentioned but not clearly this location or for good (review only)
+  moved           the site says it moved
+  closed_unclear  a closure is mentioned but not clearly this location or for good
   other_business  the site is about something else, or a gambling/for-sale page on an address
-                  that may not be the brewery's (review only)
-At the end, apply_hide_rules (hide_rules.py) hides venues those flags and the failure dates
-qualify, or only previews while the auto_hide_venues flag is off, and emails Aubrey.
+                  that may not be the brewery's
+At the end, apply_hide_rules (hide_rules.py) hides venues those flags, the failure dates and the
+duplicate rule qualify (no nightly cap, nothing held for review since Dec 27), or only previews
+while the auto_hide_venues flag is off, and emails Aubrey.
 
 Failures that count toward site_unreachable: the address doesn't exist, connection refused or the
 proxy can't connect, 404/410 on the home page, 500/502/504/520-523. Not: robots.txt, 401, 403, 406,
