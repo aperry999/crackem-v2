@@ -14,9 +14,11 @@ if (Platform.OS !== 'web') {
   // Tapping the reminder opens the confirm screen for that check-in.
   Notifications.addNotificationResponseReceivedListener((r) => {
     const d = r.notification.request.content.data as {
-      checkin?: number; venue?: string; venueId?: string; done?: Record<string, string>; incentive?: boolean;
+      checkin?: number; venue?: string; venueId?: string; done?: Record<string, string>; incentive?: boolean; dcNight?: number;
     };
-    if (d?.incentive && d.venueId) router.push({ pathname: '/venue/[id]', params: { id: d.venueId } });
+    // Liebation "Back in 2 minutes" (lib/dontcrack.ts): back to the game.
+    if (d?.dcNight) router.push({ pathname: '/dontcrack', params: { night: String(d.dcNight) } });
+    else if (d?.incentive && d.venueId) router.push({ pathname: '/venue/[id]', params: { id: d.venueId } });
     else if (d?.done) router.push({ pathname: '/checked-in', params: d.done });
     else if (d?.checkin) router.push({ pathname: '/checking-in', params: { checkin: String(d.checkin), venue: d.venue ?? '', venueId: d.venueId ?? '' } });
   });

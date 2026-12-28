@@ -188,11 +188,13 @@ function Words() {
 const LABELS: Record<string, string> = {
   dc_write_secs: 'Write time (s)', dc_vote_secs: 'Vote time (s)', dc_reveal_secs: 'Reveal time (s)', dc_break_secs: 'Break (s)',
   dc_grace_secs: 'Grace after everyone answers (s)', dc_submit_grace_secs: 'Late-answer grace (s)',
-  dc_mult_r1: 'Round 1 multiplier', dc_mult_r2: 'Round 2 multiplier', dc_mult_r3: 'Round 3 multiplier',
+  dc_mult_r1: 'Round 1 multiplier', dc_mult_r2: 'Round 2 multiplier', dc_mult_r3: 'Round 3 multiplier', dc_mult_r4: 'Round 4 multiplier',
+  dc_rounds: 'Rounds per night (last = player round)', dc_break_after_round: 'Break after round', dc_scores_secs: 'Scores screen between rounds (s)',
+  dc_half_lie_secs: 'Lie of the half winner on the TV (s)',
   dc_pts_truth: 'Points for finding the truth', dc_pts_fooled: 'Points per player fooled',
   dc_show_all_max: 'Show every fake up to this many players', dc_vote_set_size: 'Options per voter in big rooms',
   dc_min_options: 'Minimum options on screen', dc_min_players: 'Players needed to start', dc_cancel_after_mins: 'Cancel if short after (min)',
-  dc_lobby_open_mins: 'Lobby opens before start (min)', dc_r3_min_optins: 'Round 3 prompt answers to ask for',
+  dc_lobby_open_mins: 'Lobby opens before start (min)', dc_r3_min_optins: 'Player-round prompt answers to ask for',
   dc_rate_cents: 'Bill per player (cents)', dc_free_under: 'Free under this many players', dc_cap_cents: 'Bill cap (cents)',
 };
 

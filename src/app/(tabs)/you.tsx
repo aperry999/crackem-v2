@@ -6,7 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import { breweriesSupported, deleteMyAccount, myBoardName, nicknameAvailable, setBoardName, type BoardName, flagOn, isAdmin, myBadges, placeTestVenue, sendCode, verifyCode, yearInReview, type MyBadges, type YearReview } from '@/lib/api';
 import { BadgeCap } from '@/components/badge-cap';
-import { dcLeagueMarkets } from '@/lib/dontcrack';
+import { dcLeagueMarkets, dcMyLiebation } from '@/lib/dontcrack';
 import { arrivalsOn, disableArrivals, enableArrivals } from '@/lib/arrivals';
 
 import { supabase } from '@/lib/supabase';
@@ -84,8 +84,10 @@ function Account({ email }: { email: string }) {
   const [year, setYear] = useState<YearReview | null>(null);
   const [badges, setBadges] = useState<MyBadges | null>(null);
   const [league, setLeague] = useState(false);
+  const [lie, setLie] = useState<Awaited<ReturnType<typeof dcMyLiebation>>>(null);
   useFocusEffect(useCallback(() => {
     dcLeagueMarkets().then((m) => setLeague(m.length > 0)).catch(() => {});
+    dcMyLiebation().then(setLie).catch(() => {});
     myBadges().then(setBadges).catch(() => {});
     isAdmin().then(setAdmin);
     yearInReview().then(setYear).catch(() => {});
@@ -102,6 +104,14 @@ function Account({ email }: { email: string }) {
       {HIDDEN_APPLE_EMAIL.test(email) && <LinkEmail />}
       {badges && <BadgesRow b={badges} />}
       {year && year.visits > 0 && <YearCard y={year} />}
+      {lie && lie.played > 0 && (
+        // Liebation: people you've fooled, all time (real breweries), and the next milestone.
+        <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+          <ThemedText type="smallBold" themeColor="amberInk">LIEBATION</ThemedText>
+          <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800 }}>People you’ve fooled: {lie.fooled.toLocaleString()}</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">{lie.to_next} more to {lie.next}</ThemedText>
+        </Card>
+      )}
       {league && <Button kind="quiet" label="Liebation city league ›" onPress={() => router.push('/dc-league')} />}
       <BoardNameSetting />
       <Settings />

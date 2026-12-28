@@ -1,4 +1,5 @@
-// Don't Crack game screen: join, lobby, write a fake, vote for the truth, reveal, breaks, final.
+// Don't Crack game screen: join, lobby, write a fake, vote for the truth, reveal, score screens,
+// the break (with the lie-of-the-half vote), final.
 // Everything renders from dc_state, so killing and reopening the app lands on the right screen.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -10,7 +11,7 @@ import { Dot } from '@/components/dot-word';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Card, Eyebrow, Heading, Screen, Title } from '@/components/ui';
 import {
-  currentPromo, DC_REASON, dcJoin, dcRematchVote, dcSetPrompt, dcSubmitFake, dcVote, useNight,
+  currentPromo, DC_REASON, dcHalfVote, dcJoin, dcRematchVote, dcSetPrompt, dcSubmitFake, dcVote, timesWord, useBreakReminder, cancelBreakReminder, useNight,
   type DcBoardRow, type DcPrompt, type DcRevealItem, type DcState,
 } from '@/lib/dontcrack';
 import { canTakeSelfie, dcLeave, SELFIE_ERROR, takeSelfie, uploadSelfie, usePhotoUrls } from '@/lib/dcphotos';
@@ -20,21 +21,25 @@ import { currentFix } from '@/lib/use-location';
 import { mmss } from '@/hooks/use-countdown';
 import { useTheme } from '@/hooks/use-theme';
 
-const HOW_TO = [
+// The player round is always the last round (4 on a normal night, 3 in a rematch).
+const howTo = (rounds: number) => [
   'Each question has a real answer most people won’t know.',
   'Write a fake answer that sounds true. Everyone else does too.',
   'Then pick the real one from the list. 1,000 points for finding the truth, 500 for every player your fake fools.',
-  'Round 2 counts double, round 3 triple. Round 3 is about players here who answer a prompt.',
+  `Each round counts more: round 2 double, round 3 triple${rounds >= 4 ? `, round 4 ${timesWord(4)}` : ''}. Round ${rounds} is about players here who answer a prompt.`,
 ];
+const lastRound = (st: DcState) => st.rounds ?? 3;
 
 export default function DontCrack() {
   const { night } = useLocalSearchParams<{ night: string }>();
   const id = Number(night) || null;
   const { st, left, reload } = useNight(id);
   useConfirmCheckin(st ?? null, reload);
+  useBreakReminder(st ?? null);
   const photo = usePhotoUrls(st?.joined ? id : null, [
     st?.me?.photo, st?.question?.about_photo,
     ...(st?.reveal ?? []).flatMap((r) => [...(r.author_photos ?? []), ...(r.fooled_photos ?? [])]),
+    ...(st?.half_winners ?? []).flatMap((w) => w.authors.map((a) => a.photo)),
   ]);
 
   if (st === undefined) return <Screen tabs={false}><ActivityIndicator style={{ marginTop: 80 }} /></Screen>;
@@ -61,7 +66,9 @@ export default function DontCrack() {
         : st.phase === 'write' ? <Write key={st.question?.id} st={st} reload={reload} photo={photo} />
         : st.phase === 'vote' ? <Vote key={st.question?.id} st={st} reload={reload} photo={photo} />
         : st.phase === 'reveal' ? <Reveal key={st.question?.id} st={st} photo={photo} />
+        : st.phase === 'scores' ? <Scores st={st} />
         : st.phase === 'break' ? <Break st={st} reload={reload} />
+        : st.phase === 'halflie' ? <HalfLieWinner st={st} photo={photo} />
         : null}
       {st.joined && !['finished', 'cancelled'].includes(st.status) && <LeaveButton st={st} />}
       {st.staff && <Button kind="quiet" label="Staff controls ›" onPress={() => router.push({ pathname: '/dc-admin', params: { night: String(st.night_id) } })} />}
@@ -99,6 +106,7 @@ function LeaveButton({ st }: { st: DcState }) {
           setBusy(true);
           try {
             await dcLeave(st.night_id);
+            cancelBreakReminder(st.night_id);
             router.replace({ pathname: '/venue/[id]', params: { id: st.venue_id } });
           } catch (e) {
             setBusy(false);
@@ -113,8 +121,11 @@ type PhotoFn = (k: string | null | undefined) => string | null;
 
 function Header({ st, left }: { st: DcState; left: number }) {
   const theme = useTheme();
-  const live = st.status === 'live' && ['write', 'vote', 'reveal', 'break'].includes(st.phase);
-  const label = st.phase === 'break' ? `Break after round ${st.round}` : live ? `Round ${st.round} · Question ${st.q} of 5` : null;
+  const live = st.status === 'live' && ['write', 'vote', 'reveal', 'scores', 'break', 'halflie'].includes(st.phase);
+  const label = st.phase === 'break' ? `Break after round ${st.round}`
+    : st.phase === 'scores' ? `Scores after round ${st.round}`
+    : st.phase === 'halflie' ? 'Lie of the half'
+    : live ? `Round ${st.round} · Question ${st.q} of 5` : null;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <ThemedText style={{ flex: 1, fontSize: 22, lineHeight: 28, fontWeight: 800 }}>{label ?? 'Game night'}</ThemedText>
@@ -163,7 +174,7 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
       <ThemedText>
         {new Date(st.starts_at).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' })} · Free to play · {st.players} joined
       </ThemedText>
-      <HowTo />
+      <HowTo rounds={lastRound(st)} />
       {open && canTakeSelfie && !skipped && (
         <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
           <ThemedText style={{ fontWeight: 800 }}>Add a selfie (optional)</ThemedText>
@@ -197,26 +208,27 @@ function Join({ st, onJoined }: { st: DcState; onJoined: () => void }) {
   );
 }
 
-function HowTo() {
+function HowTo({ rounds }: { rounds: number }) {
   return (
     <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
       <ThemedText style={{ fontWeight: 800 }}>How to play</ThemedText>
-      {HOW_TO.map((t) => <ThemedText key={t} type="small">• {t}</ThemedText>)}
+      {howTo(rounds).map((t) => <ThemedText key={t} type="small">• {t}</ThemedText>)}
     </Card>
   );
 }
 
-/** Round-3 opt-in: pick one prompt and answer it, or skip. */
+/** Player-round opt-in (the last round): pick one prompt and answer it, or skip. */
 function PromptPicker({ st, reload, nudge }: { st: DcState; reload: () => void; nudge?: boolean }) {
   const theme = useTheme();
   const [pick, setPick] = useState<DcPrompt | null>(null);
   const [answer, setAnswer] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
-  if (!st.prompts || st.round >= 3) return null;
+  const last = lastRound(st);
+  if (!st.prompts || (st.round ?? 0) >= last) return null;
   if (st.me?.prompt_id) {
     return (
       <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-        <ThemedText style={{ fontWeight: 700 }}>You’re in the running for round 3</ThemedText>
+        <ThemedText style={{ fontWeight: 700 }}>You’re in the running for round {last}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">Your answer: “{st.me.prompt_answer}”. If you’re picked, everyone tries to guess it.</ThemedText>
         <Button kind="quiet" label="Take my answer back" onPress={() => dcSetPrompt(st.night_id, null, null).then(reload)} />
       </Card>
@@ -225,7 +237,7 @@ function PromptPicker({ st, reload, nudge }: { st: DcState; reload: () => void; 
   const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 12, fontSize: 17, color: theme.text, backgroundColor: theme.background };
   return (
     <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-      <ThemedText style={{ fontWeight: 800 }}>{nudge ? 'Want a question about you in round 3?' : 'Optional: be a round 3 question'}</ThemedText>
+      <ThemedText style={{ fontWeight: 800 }}>{nudge ? `Want a question about you in round ${last}?` : `Optional: be a round ${last} question`}</ThemedText>
       <ThemedText type="small" themeColor="textSecondary">
         Pick one and answer it truthfully. If you’re picked, the room tries to spot your real answer, and you earn the average of what they score.
         {st.optin_goal && st.optins !== undefined ? ` ${st.optins} of ${st.optin_goal} spots taken.` : ''}
@@ -263,9 +275,10 @@ function Lobby({ st, left, reload }: { st: DcState; left: number; reload: () => 
           {waiting ? 'Waiting for at least 3 players to start.' : `Starts in ${mmss(left)}.`}
         </ThemedText>
       </Card>
-      {st.promo ? <ThemedText>{st.promo}</ThemedText> : null}
+      <FooledLine st={st} />
+      <TonightsSpecial text={st.promo} />
       {canTakeSelfie && st.me && !st.me.photo_set && <LobbySelfie st={st} reload={reload} />}
-      <HowTo />
+      <HowTo rounds={lastRound(st)} />
       <PromptPicker st={st} reload={reload} />
     </View>
   );
@@ -429,15 +442,115 @@ function Board({ rows }: { rows: DcBoardRow[] }) {
   );
 }
 
-function Break({ st, reload }: { st: DcState; reload: () => void }) {
+/** "Round 3 is next. It counts triple." */
+function NextRound({ st }: { st: DcState }) {
+  const next = st.next_round ?? st.round + 1;
+  return (
+    <ThemedText>
+      Your score: {st.me?.score.toLocaleString()}{st.my_rank ? ` · ${ordinal(st.my_rank)} place` : ''}. Round {next} is next. It counts {timesWord(st.next_mult ?? next)}.
+    </ThemedText>
+  );
+}
+
+/** The short screen between rounds: lie·derboard and what's next. No promos. */
+function Scores({ st }: { st: DcState }) {
   return (
     <View style={{ gap: 12 }}>
       <Heading label="Liederboard"><Dot w="lie·derboard" /></Heading>
       {st.leaderboard && <Board rows={st.leaderboard} />}
-      <ThemedText>Your score: {st.me?.score.toLocaleString()}. Round {st.round + 1} counts {st.round + 1 === 2 ? 'double' : 'triple'}.</ThemedText>
+      <NextRound st={st} />
+    </View>
+  );
+}
+
+function Break({ st, reload }: { st: DcState; reload: () => void }) {
+  return (
+    <View style={{ gap: 12 }}>
+      <HalfLieVote st={st} reload={reload} />
+      <Heading label="Liederboard"><Dot w="lie·derboard" /></Heading>
+      {st.leaderboard && <Board rows={st.leaderboard} />}
+      <NextRound st={st} />
       <BreakPromo st={st} />
       <PromptPicker st={st} reload={reload} nudge={(st.optins ?? 0) < (st.optin_goal ?? 5)} />
     </View>
+  );
+}
+
+/** Lie of the half: tap the funniest lie from the first half. No points; changeable until the break ends. */
+function HalfLieVote({ st, reload }: { st: DcState; reload: () => void }) {
+  const theme = useTheme();
+  const [mine, setMine] = useState<string | null>(st.half_lie?.my_vote ?? null);
+  const h = st.half_lie;
+  if (!h || h.options.length < 2) return null;
+  const chosen = mine ?? h.my_vote;
+  return (
+    <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+      <ThemedText style={{ fontWeight: 800 }}>Lie of the half</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">Tap the funniest lie so far. The winner goes on the TV when the break ends. Just for fun, no points.</ThemedText>
+      {h.options.map((o) => {
+        const on = chosen === o.id;
+        return (
+          <Pressable key={o.id} accessibilityRole="button" accessibilityState={{ selected: on }}
+            onPress={async () => {
+              setMine(o.id); feedback('tap');
+              const r = await dcHalfVote(st.night_id, o.id).catch(() => ({ ok: false }));
+              if (!r.ok) { setMine(null); reload(); }
+            }}
+            style={{ gap: 2, padding: 12, borderRadius: 12, borderWidth: on ? 2 : 1, borderColor: on ? theme.amber : theme.line }}>
+            <ThemedText style={{ fontWeight: 700 }}>{on ? '✓ ' : ''}“{o.text}”</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">{o.question}</ThemedText>
+          </Pressable>
+        );
+      })}
+    </Card>
+  );
+}
+
+/** The 10 seconds after the break: the winning lie (or lies, on a tie). */
+function HalfLieWinner({ st, photo }: { st: DcState; photo: PhotoFn }) {
+  const w = st.half_winners ?? [];
+  return (
+    <View style={{ gap: 12 }}>
+      <Heading label="Lie of the half">Lie of the half</Heading>
+      {w.map((x) => (
+        <Card key={x.text + x.question} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+          <ThemedText style={{ fontSize: 22, lineHeight: 28, fontWeight: 800 }}>“{x.text}”</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">{x.question}</ThemedText>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {x.authors.map((a) => (
+              <View key={a.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <DcAvatar name={a.name} url={photo(a.photo)} size={32} />
+                <ThemedText style={{ fontWeight: 700 }}>{a.name}</ThemedText>
+              </View>
+            ))}
+            <ThemedText type="small" themeColor="textSecondary">· {x.votes} {x.votes === 1 ? 'vote' : 'votes'}</ThemedText>
+          </View>
+        </Card>
+      ))}
+      <ThemedText>Round {(st.next_round ?? st.round + 1)} starts in a moment.</ThemedText>
+    </View>
+  );
+}
+
+/** Lobby: "You've fooled 37 people. 13 more to 50." */
+function FooledLine({ st }: { st: DcState }) {
+  const f = st.fooled;
+  if (!f) return null;
+  return (
+    <ThemedText style={{ fontWeight: 700 }}>
+      {f.all > 0 ? `You’ve fooled ${f.all.toLocaleString()} ${f.all === 1 ? 'person' : 'people'}. ${f.to_next} more to ${f.next}.` : 'Fool your first player tonight.'}
+    </ThemedText>
+  );
+}
+
+/** The brewery's optional special for the night (the schedule form's text box). Blank shows nothing. */
+function TonightsSpecial({ text }: { text?: string | null }) {
+  if (!text) return null;
+  return (
+    <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+      <ThemedText type="smallBold" themeColor="amberInk">TONIGHT’S SPECIAL</ThemedText>
+      <ThemedText>{text}</ThemedText>
+    </Card>
   );
 }
 
@@ -447,10 +560,11 @@ function BreakPromo({ st }: { st: DcState }) {
   const img = currentPromo(st.promos, offset);
   if (!st.promo && !img) return null;
   return (
-    <Card style={{ gap: 10 }}>
+    <Card style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+      {st.promo ? <ThemedText type="smallBold" themeColor="amberInk">TONIGHT’S SPECIAL</ThemedText> : null}
+      {st.promo ? <ThemedText>{st.promo}</ThemedText> : null}
       {img ? <Image source={{ uri: img.url }} contentFit="contain" accessibilityLabel={`Promotion from ${st.venue}`}
         style={{ width: '100%', aspectRatio: img.w && img.h ? Math.max(0.8, img.w / img.h) : 1.5, borderRadius: 8 }} /> : null}
-      {st.promo ? <ThemedText>{st.promo}</ThemedText> : null}
     </Card>
   );
 }
@@ -478,6 +592,13 @@ function Final({ st, left, reload }: { st: DcState; left: number; reload: () => 
       {st.top?.map((t) => <ThemedText key={t.place} style={{ fontWeight: 700 }}>{['🥇', '🥈', '🥉'][t.place - 1]} {t.name} · {t.score.toLocaleString()}</ThemedText>)}
       <Card style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
         <ThemedText style={{ fontWeight: 800 }}>You: {me.score.toLocaleString()} points{me.place ? ` · ${ordinal(me.place)} place` : ''}</ThemedText>
+        {st.fooled && (
+          <ThemedText>
+            You fooled {st.fooled.tonight} tonight{st.fooled.test_venue ? '' : ` (${st.fooled.all.toLocaleString()} all time)`}.
+          </ThemedText>
+        )}
+        {st.fooled?.passed ? <ThemedText themeColor="hop" style={{ fontWeight: 800 }}>You passed {st.fooled.passed} people fooled!</ThemedText> : null}
+        {st.fooled?.test_venue && <ThemedText type="small" themeColor="textSecondary">Test brewery nights don’t count toward your all-time total.</ThemedText>}
         {st.best_lie && <ThemedText>Your best lie: “{st.best_lie.text}” fooled {st.best_lie.fooled} {st.best_lie.fooled === 1 ? 'player' : 'players'}.</ThemedText>}
         {st.badge_earned && <ThemedText themeColor="hop">Top 3 finish: it counts toward your Straight Face badge.</ThemedText>}
         {me.eligible === false && (
