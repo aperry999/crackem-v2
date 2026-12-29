@@ -13,7 +13,8 @@ import { useTheme } from '@/hooks/use-theme';
 type Pick = { name: string; lat: number; lon: number; address: string | null; town: string | null; website: string | null; osm: string | null; here?: boolean };
 
 /**
- * Add a brewery: first what Crackem already has, then the map (OpenStreetMap), then
+ * Add a brewery: first what Crackem already has, then places it knows of but doesn't list
+ * (Overture beer bars and bottle shops, any distance), then the map (OpenStreetMap), then
  * "I'm here now". The person confirms the place; it's live at once so they can check in, and
  * the nightly run fills in its website, hours and logo.
  */
@@ -117,6 +118,8 @@ export default function AddVenueScreen() {
     );
   }
 
+  const where = (v: FoundVenue) =>
+    [v.address ?? v.town, v.miles != null ? `${v.miles < 100 ? v.miles.toFixed(1) : Math.round(v.miles)} mi` : null].filter(Boolean).join(' · ') || null;
   const input = { borderWidth: 1, borderColor: theme.line, borderRadius: 12, padding: 14, fontSize: 17, color: theme.text, backgroundColor: theme.backgroundElement };
   const row = (key: string, title: string, sub: string | null, onPress: () => void) => (
     <Pressable key={key} accessibilityRole="button" onPress={onPress}
@@ -163,11 +166,17 @@ export default function AddVenueScreen() {
       <Button label={searching ? 'Searching…' : 'Search'} onPress={search} disabled={searching || name.trim().length < 2} />
       {searching && <ActivityIndicator color={theme.amber} />}
 
-      {ours && ours.length > 0 && (
+      {ours && ours.some((v) => !v.hidden) && (
         <View style={{ gap: 8 }}>
           <Heading>Already on Crackem</Heading>
-          {ours.map((v) => row(v.id, v.name, [v.address ?? v.town, v.miles != null ? `${v.miles.toFixed(1)} mi` : null].filter(Boolean).join(' · ') || null,
-            () => pickOurs(v)))}
+          {ours.filter((v) => !v.hidden).map((v) => row(v.id, v.name, where(v), () => pickOurs(v)))}
+        </View>
+      )}
+      {ours && ours.some((v) => v.hidden) && (
+        <View style={{ gap: 8 }}>
+          <Heading>Is it one of these?</Heading>
+          <ThemedText type="small" themeColor="textSecondary">Tap it, confirm, and it’s on Crackem.</ThemedText>
+          {ours.filter((v) => v.hidden).map((v) => row(v.id, v.name, where(v), () => pickOurs(v)))}
         </View>
       )}
       {map && (
