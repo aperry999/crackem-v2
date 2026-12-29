@@ -77,7 +77,7 @@ revoke execute on function load_place_candidates(jsonb, text), finish_place_cand
 -- candidates come back with hidden = true, like city-guide venues, so tapping one asks to add it.
 create or replace function find_venues(p_q text, p_lat double precision default null, p_lon double precision default null)
 returns table(id text, name text, town text, address text, miles double precision, lat double precision, lon double precision, hidden boolean)
-language sql stable security definer set search_path = public, extensions set pg_trgm.similarity_threshold = 0.4 as $$
+language sql stable security definer set search_path = public, extensions as $$
   with q as (
     select place_norm(p_q) qn,
            array_to_string((string_to_array(place_norm(p_q), ' '))[1:2], ' ') q2,
