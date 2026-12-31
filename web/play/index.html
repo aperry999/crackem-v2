@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1a1a1a">
+<title>Play Liebation</title>
+<link rel="icon" href="eyes.svg">
+<style>
+  :root { --bg: #1a1a1a; --card: #262523; --ink: #f5eee4; --muted: #b9b0a3; --line: #45423d; --gold: #e0a91e; --bad: #ff9d8c; --good: #a5d271; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 18px 16px calc(40px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; min-height: 34px; }
+  header img { height: 24px; display: block; }
+  #clock { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #clock.low { color: var(--bad); }
+  #view { display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 27px; line-height: 1.15; margin: 0; letter-spacing: -.01em; }
+  h2 { font-size: 20px; line-height: 1.2; margin: 0; }
+  p { margin: 0; }
+  .eyes { width: 190px; display: block; margin: 6px 0; }
+  .muted { color: var(--muted); font-size: 15px; }
+  .gold { color: var(--gold); font-weight: 800; }
+  .bad { color: var(--bad); font-weight: 600; }
+  .good { color: var(--good); font-weight: 700; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .card.truth { border: 2px solid var(--good); }
+  .q { font-size: 22px; line-height: 1.25; font-weight: 800; }
+  label { font-weight: 700; }
+  input[type=text] { width: 100%; font: inherit; font-size: 19px; padding: 14px; border-radius: 12px; border: 1px solid #7d776d; background: #111; color: var(--ink); }
+  .check { display: flex; gap: 12px; align-items: center; min-height: 44px; font-weight: 600; }
+  .check input { width: 24px; height: 24px; accent-color: var(--gold); flex: none; }
+  button, a.btn { display: block; width: 100%; min-height: 52px; padding: 13px 16px; font: inherit; font-weight: 800; text-align: center; text-decoration: none; border-radius: 14px; border: 0; background: var(--gold); color: #1a1a1a; cursor: pointer; }
+  button.quiet, a.quiet { background: transparent; color: var(--ink); border: 1px solid #7d776d; }
+  button.opt { background: var(--card); color: var(--ink); border: 2px solid var(--line); text-align: left; font-weight: 700; }
+  button.opt[aria-pressed=true] { background: var(--gold); color: #1a1a1a; border-color: var(--gold); }
+  button.opt small { display: block; font-weight: 400; color: inherit; opacity: .85; }
+  button:disabled { opacity: .5; }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .row { display: flex; gap: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 9px 4px; border-bottom: 1px solid var(--line); }
+  td:first-child { width: 2em; color: var(--muted); font-weight: 700; }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  tr.me td { color: var(--gold); font-weight: 800; }
+  ol, ul { margin: 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="wordmark.svg" alt="Liebation"><div id="clock" role="timer"></div></header>
+  <section id="view"><h1>Loading…</h1></section>
+  <p id="msg" role="status" aria-live="polite"></p>
+</main>
+<noscript>Turn on JavaScript to play.</noscript>
+<script src="../dc/supabase-2.119.2.js"></script>
+<script>
+// Liebation in the browser: play/?v=<venue id> (that brewery's current or next night) or
+// play/?code=<room code>. &check=1 shows a location test instead of the game.
+// Same server functions as the app (src/lib/dontcrack.ts); the server decides who is at the brewery.
+const cfg = window.PLAY_CONFIG || { url: 'https://dxdeqsoixtrbxyyhefdg.supabase.co', key: 'sb_publishable_cakFUqdutMamBh8wTmp1jg_6CV91ro_' };
+const sb = window.supabase.createClient(cfg.url, cfg.key, { auth: { storageKey: 'liebation-play', detectSessionInUrl: false } });
+const qs = new URLSearchParams(location.search);
+const CODE = (qs.get('code') || '').trim().toUpperCase() || null, VENUE = qs.get('v') || null, CHECK = qs.get('check') === '1';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mmss = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+const nth = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const times = (m) => (m === 2 ? 'double' : m === 3 ? 'triple' : m + ' times');
+const num = (n) => Number(n || 0).toLocaleString();
+
+const ua = navigator.userAgent;
+const IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const ANDROID = /Android/.test(ua);
+// Browsers inside other apps, which often can't share location.
+const IN_APP = /Instagram|FBAN|FBAV|FB_IAB|Line\/|musical_ly|TikTok|Snapchat|Pinterest|; wv\)/.test(ua);
+
+let info = null;        // dc_web_night
+let st = null;          // dc_state, once joined
+let night = null;       // the night being played (a rematch moves it)
+let offset = 0, left = 0, uid = null;
+let geo = null;         // last location problem: denied | unavailable | vague | too_far
+let geoFails = 0;
+let busy = false, shown = 0, revealKey = '', stillAt = 0, lastHtml = '', lastMsg = 0, advancing = '';
+let channel = null, channelFor = null, loadTimer = null, loading = false, picked = {}, prompt = null;
+const drafts = {};
+
+const REASON = {
+  too_close: 'That’s the real answer (or too close to it). Write a fake one.', blocked: 'Let’s keep it friendly. Try different words.',
+  empty: 'Type an answer first.', too_long: 'Keep it under 60 characters.', closed: 'Time’s up for this one.',
+  about_you: 'This one’s about you. Sit back and watch.', next_question: 'You joined mid-question. You’re in from the next one.',
+  not_an_option: 'That option isn’t on your screen any more.', in_other_night: 'You’re already in another game.',
+  not_open: 'The lobby isn’t open yet.', over: 'This game is over.', not_found: 'This game isn’t available.',
+  too_late: 'The player round has started, so prompts are closed.', answered_tonight: 'You answered that one earlier tonight. Pick a different prompt.',
+  not_joined: 'Only players from this game can vote.', adult: 'You need to be 21 or older to play.', web_off: 'This game is played in the Crackem app.',
+  name_short: 'Use at least 2 letters for your name.', name_long: 'Keep your name to 20 characters.',
+  name_chars: 'Use letters, numbers and spaces in your name.', name_blocked: 'Please pick a different name.',
+  name_taken: 'Someone in this game already has that name. Add your last initial.', signed_out: 'Couldn’t start your game. Try again.',
+};
+const why = (r) => REASON[r] || 'That didn’t work. Try again.';
+
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args);
+  if (error) throw new Error(error.message);
+  return data;
+}
+function say(t, kind) { $('msg').textContent = t || ''; $('msg').className = kind || ''; }
+
+// Location ---------------------------------------------------------------------------------------
+// The first reading indoors is often rough. Take readings for up to 10 seconds and use the best one.
+function locate() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation || !window.isSecureContext) { resolve({ problem: 'unavailable' }); return; }
+    let best = null, done = false, id = null;
+    const finish = (r) => { if (done) return; done = true; clearTimeout(t); if (id !== null) navigator.geolocation.clearWatch(id); resolve(r); };
+    let t = setTimeout(() => finish(best || { problem: 'unavailable' }), 45000);   // includes time to answer the prompt
+    id = navigator.geolocation.watchPosition((p) => {
+      const c = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+      if (!best) { clearTimeout(t); t = setTimeout(() => finish(best), 10000); }
+      if (!best || c.acc < best.acc) best = c;
+      if (best.acc <= 50) finish(best);
+    }, (e) => { if (e.code === 1) finish({ problem: 'denied' }); else if (!best) finish({ problem: 'unavailable' }); },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  });
+}
+
+function linkHere() { return location.origin + location.pathname + location.search; }
+function openInBrowser() {
+  if (ANDROID) {
+    const u = 'intent://' + location.host + location.pathname + location.search + '#Intent;scheme=https;package=com.android.chrome;end';
+    return '<a class="btn" href="' + esc(u) + '">Open in Chrome</a>';
+  }
+  return '<p>Tap the menu (••• or the compass) and choose <b>Open in ' + (IOS ? 'Safari' : 'your browser') + '</b>.</p><button class="quiet" data-do="copy">Copy the game link</button>';
+}
+function geoHelp() {
+  if (!geo) return '';
+  const v = esc(info.venue);
+  if (geo === 'too_far') {
+    return '<div class="card"><h2>You have to be at ' + v + ' to play.</h2><p class="muted">If you’re on your way, open this link again when you get there.</p></div>';
+  }
+  const steps = geo === 'denied'
+    ? (IOS ? '<li>iPhone Settings › Privacy &amp; Security › Location Services › Safari Websites: choose <b>While Using</b>, and turn on <b>Precise Location</b>.</li><li>Come back here and reload the page.</li>'
+      : ANDROID ? '<li>Tap the icon to the left of the web address, then Permissions, and allow <b>Location</b>.</li><li>Reload the page.</li>'
+      : '<li>Allow location for this page in your browser, then reload.</li>')
+    : '<li>Check that location is on for your phone.</li>' + (IOS ? '<li>In Settings › Privacy &amp; Security › Location Services › Safari Websites, turn on <b>Precise Location</b>.</li>' : ANDROID ? '<li>In your phone’s location settings, turn on <b>precise location</b>.</li>' : '') + '<li>Turning Wi-Fi on helps, even if you don’t join a network.</li>';
+  let h = '<div class="card"><h2>' + (geo === 'denied' ? 'Location is blocked for this page.' : 'We can’t tell if you’re at ' + v + '.') + '</h2>';
+  if (IN_APP) h += '<p>You opened this inside another app, which can block location.</p>' + openInBrowser();
+  else h += '<ul>' + steps + '</ul>';
+  h += '</div>';
+  // Still stuck after trying: the app is the way in.
+  if (geo === 'denied' || geoFails >= 2) {
+    h += info.app_ready
+      ? '<div class="card"><h2>Or play in the app</h2><p>Crackem checks you in another way. Join late if the game has started.</p><a class="btn" href="../get/">Get Crackem</a></div>'
+      : '<div class="card"><h2>Still stuck?</h2><p>The new Crackem app isn’t in the app stores yet. Show this screen to the Crackem team tonight.</p></div>';
+  }
+  return h;
+}
+
+// Screens before joining -------------------------------------------------------------------------
+function startsText() {
+  return new Date(info.starts_at).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: info.tz || undefined });
+}
+const HOW = (r) => '<div class="card"><h2>How to play</h2><ul><li>Each question has a real answer most people won’t know.</li><li>Write a fake one that sounds true. Everyone else does too.</li>' +
+  '<li>Then find the real one. ' + num(1000) + ' points for the truth, 500 for every player your fake fools.</li><li>Later rounds count more, and round ' + (r || 4) + ' is about the players here.</li></ul></div>';
+function joinScreen() {
+  if (!info) return '<img class="eyes" src="eyes.svg" alt=""><h1>We can’t find that game.</h1><p>Check the link, or ask at the bar.</p>';
+  if (CHECK) return checkScreen();
+  const v = esc(info.venue);
+  if (!info.night_id) return '<img class="eyes" src="eyes.svg" alt=""><h1>No game coming up at ' + v + '.</h1><p class="muted">Check back soon.</p>';
+  if (info.status === 'cancelled') return '<h1>This game at ' + v + ' was cancelled.</h1>';
+  if (info.status === 'finished') return '<img class="eyes" src="eyes.svg" alt=""><h1>Tonight’s game at ' + v + ' is over.</h1>';
+  const head = '<img class="eyes" src="eyes.svg" alt=""><h1>Lie to your friends at ' + v + '.</h1><p>' + esc(startsText()) + ' · Free to play' + (info.players ? ' · ' + info.players + ' in' : '') + '</p>';
+  if (!info.web) {
+    return head + '<div class="card"><p>This game is played in the Crackem app.</p>' + (info.app_ready ? '<a class="btn" href="../get/">Get Crackem</a>' : '') + '</div>' + HOW(info.rounds);
+  }
+  if (info.status === 'scheduled') {
+    return head + '<div class="card"><h2>The lobby opens at ' + esc(new Date(info.opens_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: info.tz || undefined })) + '.</h2><p>You play at the brewery. Open this link when you’re there.</p></div>' + HOW(info.rounds);
+  }
+  return head + geoHelp() +
+    '<div class="card"><label for="name">Your name</label><input type="text" id="name" maxlength="20" autocomplete="given-name" placeholder="Sam R">' +
+    '<p class="muted">Everyone in the game sees your first name and last initial.</p>' +
+    '<label class="check"><input type="checkbox" id="adult"> I’m 21 or older</label></div>' +
+    '<button data-do="join"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking you’re here…' : geo ? 'Try again' : 'Join the game') + '</button>' +
+    '<p class="muted">Your phone will ask to share your location. We only use it to check that you’re at ' + v + ', and we don’t save it.</p>' + HOW(info.rounds);
+}
+
+async function join() {
+  const name = $('name').value, adult = $('adult').checked;
+  if (name.trim().length < 2) { say('Type your name first.', 'bad'); $('name').focus(); return; }
+  if (!adult) { say('Tick the box to confirm you’re 21 or older.', 'bad'); return; }
+  busy = true; geo = null; say(''); render();
+  try {
+    const at = await locate();
+    let r = at.problem;
+    if (!r) {
+      // Ask the server where that is before creating a player, so nobody away from the bar gets one.
+      const c = await rpc('dc_web_check', { p_night: night, p_code: CODE, p_lat: at.lat, p_lon: at.lon, p_accuracy: at.acc });
+      r = c.result === 'here' ? null : c.result === 'far' ? 'too_far' : c.result;
+    }
+    if (r) { if (r === 'not_found') say(why(r), 'bad'); else problem(r); return; }
+    if (!(await session())) {
+      const { data, error } = await sb.auth.signInAnonymously();
+      if (error) {
+        say(error.status === 429 ? 'A lot of people just joined on this Wi-Fi. Turn Wi-Fi off for a moment and try again.' : 'Couldn’t start your game. Try again.', 'bad');
+        return;
+      }
+      uid = data.user.id;
+    }
+    const j = await rpc('dc_web_join', { p_night: night, p_code: CODE, p_name: name, p_adult: adult, p_lat: at.lat, p_lon: at.lon, p_accuracy: at.acc });
+    if (!j.ok) {
+      if (j.reason === 'too_far' || j.reason === 'vague') problem(j.reason); else say(why(j.reason), 'bad');
+      return;
+    }
+    geoFails = 0; say('');
+    stillAt = Date.now() + 15 * 60000 + 5000;
+    keepAwake();
+    await load();
+  } catch (e) { say('Couldn’t connect. Check your signal and try again.', 'bad'); }
+  finally { busy = false; render(); }
+}
+function problem(r) { geo = r; if (r !== 'too_far') geoFails++; }
+async function session() {
+  const { data } = await sb.auth.getSession();
+  uid = data.session ? data.session.user.id : null;
+  return uid;
+}
+
+// Location test (?check=1): what this phone's browser reports next to the brewery. Nobody joins.
+let checks = [];
+function checkScreen() {
+  if (!info.night_id) return '<h1>Location test</h1><p>This needs a scheduled game at ' + esc(info.venue) + '.</p>';
+  return '<h1>Location test at ' + esc(info.venue) + '</h1><p class="muted">Try it at the bar, by the door and outside, on Wi-Fi and off. Nothing is saved.</p>' +
+    '<button data-do="check"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Checking…' : 'Check my location') + '</button>' +
+    checks.map((c) => '<div class="card"><h2 class="' + (c.result === 'here' ? 'good' : 'bad') + '">' + esc({ here: 'At the brewery', far: 'Not at the brewery', vague: 'Can’t tell', denied: 'Location blocked', unavailable: 'No location' }[c.result] || c.result) + '</h2><p>' +
+      (c.acc != null ? num(c.m) + ' m from the brewery’s pin, accurate to ' + num(Math.round(c.acc)) + ' m. ' : '') + 'Took ' + c.secs + ' s.</p></div>').join('') +
+    '<p class="muted">' + esc((IN_APP ? 'Inside another app' : 'Normal browser') + ' · ' + (IOS ? 'iPhone' : ANDROID ? 'Android' : 'Other')) + '</p>';
+}
+async function check() {
+  busy = true; render();
+  const t0 = Date.now(), at = await locate();
+  const c = { result: at.problem, acc: at.acc, secs: ((Date.now() - t0) / 1000).toFixed(1) };
+  try {
+    if (!at.problem) { const r = await rpc('dc_web_check', { p_night: night, p_code: CODE, p_lat: at.lat, p_lon: at.lon, p_accuracy: at.acc }); c.result = r.result; c.m = r.distance_m; }
+    checks.unshift(c);
+  } catch (e) { say('Couldn’t connect. Try again.', 'bad'); }
+  busy = false; render();
+}
+
+// The game ---------------------------------------------------------------------------------------
+const qCard = () => st.question ? '<div class="card">' + (st.question.about ? '<span class="gold">ABOUT ' + esc(st.question.about.toUpperCase()) + '</span>' : '') +
+  '<div class="q">' + esc(st.question.text) + '</div>' + (st.question.multiplier > 1 ? '<p class="muted">Points x' + st.question.multiplier + '</p>' : '') + '</div>' : '';
+const board = (rows) => rows && rows.length ? '<div class="card"><table>' + rows.map((r) => '<tr' + (r.me ? ' class="me"' : '') + '><td>' + r.rank + '</td><td>' + esc(r.name) + (r.me ? ' (you)' : '') + '</td><td>' + num(r.score) + '</td></tr>').join('') + '</table></div>' : '';
+const promo = () => st.promo ? '<div class="card"><span class="gold">TONIGHT’S SPECIAL</span><p>' + esc(st.promo) + '</p></div>' : '';
+const nextUp = () => { const n = st.next_round || st.round + 1; return '<p>You have ' + num(st.me && st.me.score) + ' points' + (st.my_rank ? ' (' + nth(st.my_rank) + ' place)' : '') + '. Round ' + n + ' is next, and it counts ' + times(st.next_mult || n) + '.</p>'; };
+const title = () => st.phase === 'break' ? 'Break after round ' + st.round : st.phase === 'scores' ? 'Scores after round ' + st.round : st.phase === 'halflie' ? 'Lie of the half' : 'Round ' + st.round + ' · Question ' + st.q + ' of 5';
+
+function promptCard() {
+  const last = st.rounds || 3;
+  if (!st.prompts || (st.round || 0) >= last) return '';
+  if (st.me && st.me.prompt_id) {
+    return '<div class="card"><h2>You could be a question in round ' + last + '</h2><p class="muted">Your answer: “' + esc(st.me.prompt_answer) + '”</p><button class="quiet" data-do="unprompt">Take my answer back</button></div>';
+  }
+  const p = prompt && st.prompts.find((x) => x.id === prompt);
+  return '<div class="card"><h2>Want a question about you in round ' + last + '?</h2><p class="muted">Pick one and answer it truthfully. If you’re chosen, the room tries to spot your real answer.</p>' +
+    (p ? '<label for="pans">' + esc(p.text) + '</label><input type="text" id="pans" data-draft="prompt' + p.id + '" maxlength="60" placeholder="Your true answer"><button data-do="prompt">Save</button><button class="quiet" data-do="pick" data-id="">Pick a different one</button>'
+      : st.prompts.map((x) => '<button class="opt" data-do="pick" data-id="' + x.id + '">' + esc(x.text) + '</button>').join('')) + '</div>';
+}
+function rematch() {
+  const r = st.rematch;
+  if (!r) return '';
+  if (r.state === 'declined') return '<div class="card"><h2>Thanks for playing!</h2></div>';
+  if (r.state === 'created') return r.in_rematch ? '<div class="card"><h2>Rematch is on!</h2></div>' : '<div class="card"><h2>Rematch is on!</h2><button data-do="rejoin" data-id="' + r.night_id + '">Join the rematch</button></div>';
+  if (!r.can_vote) return '';
+  const b = (on, t, d) => '<button class="' + (on ? '' : 'quiet') + '" data-do="' + d + '" aria-pressed="' + on + '">' + (on ? '✓ ' : '') + t + '</button>';
+  return '<div class="card"><h2>Play again?</h2><p>' + r.yes + ' of ' + r.need + ' needed want a rematch.</p><div class="row">' + b(r.my_vote === true, 'Yes', 'rm-yes') + b(r.my_vote === false, 'No', 'rm-no') + '</div>' +
+    (r.my_vote === true && r.after_dark_allowed ? '<p><b>Make it After dark?</b> <span class="muted">Everyone who says yes has to agree, and staff approve it.</span></p><div class="row">' + b(r.my_after_dark === true, 'Yes', 'ad-yes') + b(r.my_after_dark === false, 'No', 'ad-no') + '</div>' : '') + '</div>';
+}
+function finalScreen() {
+  const me = st.me || {};
+  return rematch() + (st.title && st.winner ? '<div class="card"><span class="gold">' + esc(st.title.toUpperCase()) + '</span><h1>' + esc(st.winner) + '</h1></div>' : '') +
+    '<div class="card"><h2>You: ' + num(me.score) + ' points' + (me.place ? ' · ' + nth(me.place) + ' place' : '') + '</h2>' +
+    (st.fooled ? '<p>You fooled ' + st.fooled.tonight + ' tonight.</p>' : '') +
+    (st.best_lie ? '<p>Your best lie: “' + esc(st.best_lie.text) + '” fooled ' + st.best_lie.fooled + '.</p>' : '') +
+    (me.eligible === false ? '<p class="muted">We couldn’t confirm you were here for 15 minutes, so your score stays on the board but doesn’t take a place.</p>' : '') + '</div>' +
+    (info.app_ready ? '<div class="card"><h2>Next time, keep score.</h2><p>Crackem keeps count of everyone you fool from your next game on.</p><a class="btn" href="../get/">Get Crackem</a></div>' : '') +
+    board(st.leaderboard);
+}
+function gameScreen() {
+  if (st.status === 'cancelled') return '<h1>This game was cancelled.</h1>';
+  if (st.status === 'finished') return finalScreen();
+  const leave = '<button class="quiet" data-do="leave">Leave game</button>';
+  if (st.status === 'paused') return '<h1>' + title() + '</h1>' + qCard() + '<p>Paused by staff. The clock picks up where it stopped.</p>' + leave;
+  if (st.status === 'lobby' || st.status === 'scheduled' || st.phase === 'lobby') {
+    return '<h1>You’re in, ' + esc(String(st.me && st.me.name || '').replace(/\.$/, '')) + '.</h1><div class="card"><h2><span class="gold">' + st.players + '</span> ' + (st.players === 1 ? 'player' : 'players') + ' in</h2><p data-wait></p></div>' +
+      '<p class="muted">Keep this page open. If your phone locks, unlock it and you’ll be back in the game.</p>' + promo() + HOW(st.rounds) + promptCard() + leave;
+  }
+  const h = '<h1>' + title() + '</h1>';
+  if (st.phase === 'write') {
+    if (st.me && st.me.subject) return h + qCard() + '<p><b>This one’s about you. Sit back and see who can tell.</b></p>';
+    if (!st.me || !st.me.active) return h + qCard() + '<p>You’re in. You’ll play from the next question.</p>';
+    return h + qCard() + '<label for="fake">Write a fake answer that sounds true</label><input type="text" id="fake" data-draft="q' + st.question.id + '" maxlength="60" autocomplete="off" autocorrect="off" enterkeyhint="send" placeholder="Your fake answer">' +
+      '<button data-do="fake">' + (st.my_fake ? 'Change my answer' : 'Lock it in') + '</button>' + (st.my_fake ? '<p class="good">Locked in: “' + esc(st.my_fake) + '”</p>' : '') + '<p class="muted" data-done="answers"></p>';
+  }
+  if (st.phase === 'vote') {
+    if (st.me && st.me.subject) return h + qCard() + '<p><b>Everyone’s guessing your answer now.</b></p>';
+    if (!st.options || !st.options.length) return h + qCard() + '<p>You’ll play from the next question.</p>';
+    const mine = picked[st.question.id] || st.my_vote;
+    return h + qCard() + '<p><b>Which one is the truth?</b></p>' + st.options.map((o) => '<button class="opt" data-do="vote" data-id="' + esc(o.id) + '" aria-pressed="' + (mine === o.id) + '">' + esc(o.text) + '</button>').join('') + '<p class="muted" data-done="votes"></p>';
+  }
+  if (st.phase === 'reveal') {
+    const items = st.reveal || [];
+    return h + qCard() + items.slice(0, shown).map((it) => {
+      const truth = it.kind === 'truth';
+      return '<div class="card' + (truth ? ' truth' : '') + '"><span class="' + (truth ? 'good' : 'gold') + '">' + (truth ? 'THE TRUTH' : it.kind === 'house' ? 'HOUSE LIE' : 'LIE BY ' + esc(it.authors.join(' & ').toUpperCase())) + '</span><h2>' + esc(it.text) + '</h2><p class="muted">' +
+        (it.fooled.length ? (truth ? 'Found by: ' : 'Fooled: ') + esc(it.fooled.join(', ')) : truth ? 'Nobody found it.' : 'Fooled nobody.') + (st.my_vote === it.id ? ' (your pick)' : '') + '</p></div>';
+    }).join('') + (shown >= items.length && st.my_points != null ? '<p><b>+' + num(st.my_points) + ' points this question · ' + num(st.me && st.me.score) + ' total</b></p>' : '');
+  }
+  if (st.phase === 'scores') return h + board(st.leaderboard) + nextUp();
+  if (st.phase === 'break') {
+    const hl = st.half_lie, mine = picked.half || (hl && hl.my_vote);
+    return h + (hl && hl.options.length > 1 ? '<div class="card"><h2>Lie of the half</h2><p class="muted">Tap the funniest lie so far. No points, just glory.</p>' + hl.options.map((o) => '<button class="opt" data-do="half" data-id="' + esc(o.id) + '" aria-pressed="' + (mine === o.id) + '">“' + esc(o.text) + '”<small>' + esc(o.question) + '</small></button>').join('') + '</div>' : '') +
+      nextUp() + '<p class="muted">Keep an eye on the clock up top. This page can’t buzz your phone when the break ends.</p>' + promo() + board(st.leaderboard) + promptCard() + leave;
+  }
+  if (st.phase === 'halflie') return h + (st.half_winners || []).map((x) => '<div class="card"><h2>“' + esc(x.text) + '”</h2><p class="muted">' + esc(x.question) + '</p><p><b>' + esc(x.authors.map((a) => a.name).join(' & ')) + '</b> · ' + x.votes + (x.votes === 1 ? ' vote' : ' votes') + '</p></div>').join('') + '<p>Round ' + (st.next_round || st.round + 1) + ' starts in a moment.</p>';
+  return '';
+}
+
+// Drawing: the screen is replaced only when its content changes, so typing is never interrupted.
+function render() {
+  const html = st && st.joined ? gameScreen() : joinScreen();
+  if (html !== lastHtml) {
+    const f = document.activeElement, fid = f && f.id, sel = f && f.selectionStart;
+    const keep = { name: $('name') && $('name').value, adult: $('adult') && $('adult').checked };
+    lastHtml = html;
+    $('view').innerHTML = html;
+    if ($('name') && keep.name) $('name').value = keep.name;
+    if ($('adult') && keep.adult) $('adult').checked = true;
+    $('view').querySelectorAll('[data-draft]').forEach((el) => { el.value = drafts[el.dataset.draft] ?? (el.id === 'fake' ? st.my_fake : null) ?? ''; });
+    if (fid && $(fid) && $(fid).type === 'text') { $(fid).focus(); try { $(fid).setSelectionRange(sel, sel); } catch (e) { /* fine */ } }
+  }
+  const d = $('view').querySelector('[data-done]');
+  if (d) d.textContent = st.of ? (st.done || 0) + ' of ' + st.of + ' ' + d.dataset.done + ' in' : '';
+  const w = $('view').querySelector('[data-wait]');
+  if (w) w.textContent = left > 0 ? 'Starts in ' + mmss(left) + '.' : 'Waiting for at least 3 players to start.';
+  const c = $('clock'), on = st && st.joined && st.ends_at && ['lobby', 'live'].includes(st.status);
+  c.textContent = on ? mmss(left) : '';
+  c.className = on && st.status === 'live' && left <= 5 ? 'low' : '';
+}
+
+async function load() {
+  if (loading) { soon(); return; }
+  loading = true;
+  try {
+    if (uid && night) {
+      const s = await rpc('dc_state', { p_night: night });
+      if (s && s.joined) {
+        offset = new Date(s.server_now).getTime() - Date.now();
+        const k = s.question && s.phase === 'reveal' ? 'r' + s.question.id : '';
+        if (k !== revealKey) { revealKey = k; shown = 1; }
+        if (!st || st.phase !== s.phase || (st.question && st.question.id) !== (s.question && s.question.id)) { say(''); if (s.phase !== 'break') delete picked.half; }
+        st = s; listen();
+        if (s.rematch && s.rematch.state === 'created' && s.rematch.in_rematch) { goTo(s.rematch.night_id); return; }
+        return;
+      }
+      if (s && s.left) { st = null; }
+      else if (st) st = null;
+    }
+    info = night && info && info.night_id !== night ? info : await rpc('dc_web_night', { p_code: CODE, p_venue: VENUE });
+    if (info && !night) night = info.night_id;
+    if (info && info.night_id && !st) { night = info.night_id; }
+  } catch (e) { /* keep what's on screen; the next tick tries again */ }
+  finally { loading = false; render(); }
+}
+function goTo(n) { night = n; st = null; prompt = null; stillAt = Math.min(stillAt || Date.now(), Date.now() + 60000); soon(); }
+function soon() { if (loadTimer) return; loadTimer = setTimeout(() => { loadTimer = null; load(); }, Math.random() * 750); }
+
+async function listen() {
+  if (channelFor === night) return;
+  channelFor = night;
+  if (channel) sb.removeChannel(channel);
+  await sb.realtime.setAuth();
+  channel = sb.channel('dc_night:' + night, { config: { private: true } }).on('broadcast', { event: '*' }, (m) => {
+    lastMsg = Date.now();
+    const p = m.payload || {};
+    if (m.event === 'progress' && st) { st.done = p.done; st.of = p.of; render(); }
+    else if (m.event === 'players' && typeof p.count === 'number' && st) { st.players = p.count; render(); }
+    else soon();
+  }).subscribe();
+}
+
+// Clock, moving the night on at zero (only its first 3 players do), and a read every 10 seconds if quiet.
+setInterval(() => {
+  if (Date.now() - lastMsg > (st && st.joined ? 10000 : 20000)) { lastMsg = Date.now(); if (!busy) load(); }
+  if (!st || !st.joined) return;
+  if (st.status === 'paused') left = st.paused_remaining_ms ? Math.ceil(st.paused_remaining_ms / 1000) : 0;
+  else if (st.ends_at) {
+    const ms = new Date(st.ends_at).getTime() - (Date.now() + offset);
+    left = Math.max(0, Math.ceil(ms / 1000));
+    const key = [night, st.phase, st.round, st.q, st.ends_at].join('/');
+    const due = ['scheduled', 'lobby', 'live'].includes(st.status) || (st.status === 'finished' && st.rematch && st.rematch.state === 'voting');
+    if (ms <= 0 && advancing !== key && due) {
+      advancing = key;
+      if (st.advancer) setTimeout(() => rpc('dc_advance', { p_night: night }).catch(() => {}).finally(load), 500 + Math.random() * 1500);
+    }
+  } else left = 0;
+  render();
+  if (stillAt && Date.now() > stillAt && !['finished', 'cancelled'].includes(st.status)) stillHere();
+}, 250);
+setInterval(() => { if (st && st.phase === 'reveal' && shown < (st.reveal || []).length) { shown++; render(); } }, 3500);
+
+// The 15-minute "still at the brewery" check. Quiet: tries again every minute until it counts.
+async function stillHere() {
+  stillAt = Date.now() + 60000;
+  const at = await locate();
+  if (at.problem) return;
+  const r = await rpc('dc_web_still_here', { p_night: night, p_lat: at.lat, p_lon: at.lon, p_accuracy: at.acc }).catch(() => null);
+  if (r && r.ok) stillAt = 0;
+  else if (r && r.ready_at) stillAt = new Date(r.ready_at).getTime() - offset + 2000;
+}
+
+let wake = null;
+async function keepAwake() { try { wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not supported */ } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { load(); if (st && st.joined) keepAwake(); } });
+
+// Taps -------------------------------------------------------------------------------------------
+async function act(fn, args, ok) {
+  try {
+    const r = await rpc(fn, args);
+    if (r && r.ok === false) { say(why(r.reason), 'bad'); return false; }
+    say(ok || '', 'good');
+  } catch (e) { say('Couldn’t send. Try again.', 'bad'); return false; }
+  finally { load(); }
+  return true;
+}
+const DO = {
+  join, check,
+  copy: async () => { try { await navigator.clipboard.writeText(linkHere()); say('Copied. Paste it into your browser.', 'good'); } catch (e) { say(linkHere()); } },
+  fake: () => { const v = $('fake').value; if (!v.trim()) { say(REASON.empty, 'bad'); return; } act('dc_submit_fake', { p_nq: st.question.id, p_text: v }, 'You can change it until time’s up.'); },
+  vote: async (b) => { const q = st.question.id; picked[q] = b.dataset.id; render(); if (!(await act('dc_vote', { p_nq: q, p_option: b.dataset.id }))) { delete picked[q]; render(); } },
+  half: async (b) => { picked.half = b.dataset.id; render(); if (!(await act('dc_half_vote', { p_night: night, p_fake: b.dataset.id }))) { delete picked.half; render(); } },
+  pick: (b) => { prompt = Number(b.dataset.id) || null; render(); },
+  prompt: () => act('dc_set_prompt', { p_night: night, p_prompt: prompt, p_answer: $('pans').value }, 'Saved.'),
+  unprompt: () => act('dc_set_prompt', { p_night: night, p_prompt: null, p_answer: null }),
+  leave: async () => { if (confirm('Leave this game? Your score will be kept but you can’t win.') && await act('dc_leave', { p_night: night })) { st = null; load(); } },
+  'rm-yes': () => act('dc_rematch_vote', { p_night: night, p_yes: true, p_after_dark: st.rematch.my_after_dark ?? null }),
+  'rm-no': () => act('dc_rematch_vote', { p_night: night, p_yes: false, p_after_dark: null }),
+  'ad-yes': () => act('dc_rematch_vote', { p_night: night, p_yes: true, p_after_dark: true }),
+  'ad-no': () => act('dc_rematch_vote', { p_night: night, p_yes: true, p_after_dark: false }),
+  rejoin: async (b) => {
+    const at = await locate();
+    if (at.problem) { say('We need your location to let you back in.', 'bad'); return; }
+    const name = (st.me && st.me.name || '').replace(/\.$/, '');
+    const r = await rpc('dc_web_join', { p_night: Number(b.dataset.id), p_code: CODE, p_name: name, p_adult: true, p_lat: at.lat, p_lon: at.lon, p_accuracy: at.acc }).catch(() => null);
+    if (r && r.ok) goTo(Number(b.dataset.id)); else say(r ? r.reason === 'too_far' || r.reason === 'vague' ? 'You need to be at the brewery to join.' : why(r.reason) : 'Couldn’t connect. Try again.', 'bad');
+  },
+};
+$('view').addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b && !b.disabled && DO[b.dataset.do]) DO[b.dataset.do](b); });
+$('view').addEventListener('input', (e) => { if (e.target.dataset.draft) drafts[e.target.dataset.draft] = e.target.value; if (e.target.id !== 'adult') say(''); });
+$('view').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'fake') { e.preventDefault(); DO.fake(); } });
+
+(async () => {
+  await session().catch(() => null);
+  try { info = await rpc('dc_web_night', { p_code: CODE, p_venue: VENUE }); night = info && info.night_id; }
+  catch (e) { $('view').innerHTML = '<h1>Couldn’t connect.</h1><p>Check your signal and reload.</p>'; return; }
+  await load();
+  if (st && st.joined) { stillAt = Date.now() + 5000; keepAwake(); }
+  render();
+})();
+</script>
+</body>
+</html>

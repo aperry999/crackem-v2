@@ -196,6 +196,7 @@ const LABELS: Record<string, string> = {
   dc_min_options: 'Minimum options on screen', dc_min_players: 'Players needed to start', dc_cancel_after_mins: 'Cancel if short after (min)',
   dc_lobby_open_mins: 'Lobby opens before start (min)', dc_r3_min_optins: 'Player-round prompt answers to ask for',
   dc_rate_cents: 'Bill per player (cents)', dc_free_under: 'Free under this many players', dc_cap_cents: 'Bill cap (cents)',
+  dc_web_play: 'Play in a browser (1 = on)', dc_web_app_ready: 'New app is in the stores (1 = yes)',
 };
 
 function Settings() {
